@@ -57,9 +57,11 @@ const CodeUnavailable = "unavailable"
 // Server is the http.Handler of the web inbox.
 type Server struct {
 	Inbox Inbox
-	// Listen is the address served on (web.yaml's listen). A reply is taken only from a page of this origin
-	// reached by this host name.
+	// Listen is the address served on (web.yaml's listen).
 	Listen string
+	// Origin is the scheme, host and port browsers reach the inbox at (webconfig's Origin); http:// and Listen when
+	// empty. Every request must name its host, and a reply is taken only from a page of this origin.
+	Origin string
 	// Assets is the built front end, with index.html at its root.
 	Assets fs.FS
 
@@ -72,15 +74,36 @@ type Server struct {
 // inbox draws only a diagram that passed the checks, so a diagram can say what to draw, never how.
 const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
+// origin is the one origin the inbox answers at.
+func (s *Server) origin() string {
+	if s.Origin != "" {
+		return s.Origin
+	}
+	return "http://" + s.Listen
+}
+
+// host is origin's host and port, as a browser writes them in the Host header.
+func (s *Server) host() string {
+	_, host, _ := strings.Cut(s.origin(), "://")
+	return host
+}
+
+// secure tells whether browsers reach the inbox over HTTPS, served here or by a proxy in front.
+func (s *Server) secure() bool { return strings.HasPrefix(s.origin(), "https://") }
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
+	if s.secure() {
+		// A browser that opened the inbox over HTTPS once does not go back to HTTP, where the cookie would not be sent.
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+	}
 	// Every request, reads included, must name this address as its Host: a page that rebinds its own name to this
 	// address (DNS rebinding) still sends its own name, and must not read the inbox.
-	if r.Host != s.Listen {
-		send(w, http.StatusMisdirectedRequest, inboxapi.Error{Code: inboxapi.CodeInvalid, Message: "the web inbox answers only at http://" + s.Listen})
+	if r.Host != s.host() {
+		send(w, http.StatusMisdirectedRequest, inboxapi.Error{Code: inboxapi.CodeInvalid, Message: "the web inbox answers only at " + s.origin()})
 		return
 	}
 	r = withSession(r)
@@ -161,8 +184,8 @@ func (s *Server) sameOrigin(r *http.Request) (int, string) {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
 		return http.StatusUnsupportedMediaType, "a reply or a save is sent as application/json"
 	}
-	if r.Header.Get("Origin") != "http://"+s.Listen || r.Host != s.Listen {
-		return http.StatusForbidden, "a reply or a save is taken only from the web inbox's own page at http://" + s.Listen
+	if r.Header.Get("Origin") != s.origin() || r.Host != s.host() {
+		return http.StatusForbidden, "a reply or a save is taken only from the web inbox's own page at " + s.origin()
 	}
 	return 0, ""
 }
