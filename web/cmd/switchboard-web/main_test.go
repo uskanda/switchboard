@@ -26,3 +26,13 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("extra argument: code = %d", code)
 	}
 }
+
+func TestServeRefusesACertificateItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "web.yaml")
+	os.WriteFile(p, []byte("listen: 127.0.0.1:0\ntls:\n  cert: "+dir+"/cert.pem\n  key: "+dir+"/key.pem\n"), 0o600)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"serve", "--config", p}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "tls:") {
+		t.Fatalf("code = %d, stderr = %s", code, errOut.String())
+	}
+}

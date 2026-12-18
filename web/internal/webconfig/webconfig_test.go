@@ -86,9 +86,9 @@ func TestTLSMakesTheOriginHTTPS(t *testing.T) {
 
 func TestPublicURLIsTheOrigin(t *testing.T) {
 	for body, want := range map[string]string{
-		"listen: 127.0.0.1:8783\npublic_url: https://inbox.example.test\n":                                                "https://inbox.example.test",
-		"listen: 127.0.0.1:8783\npublic_url: https://inbox.example.test/\n":                                               "https://inbox.example.test",
-		"listen: 127.0.0.1:8783\npublic_url: http://box.local:8783\n":                                                     "http://box.local:8783",
+		"listen: 127.0.0.1:8783\npublic_url: https://inbox.example.test\n":                                              "https://inbox.example.test",
+		"listen: 127.0.0.1:8783\npublic_url: https://inbox.example.test/\n":                                             "https://inbox.example.test",
+		"listen: 127.0.0.1:8783\npublic_url: http://box.local:8783\n":                                                   "http://box.local:8783",
 		"listen: 192.168.0.82:8783\npublic_url: https://inbox.example.test:8783\ntls:\n  cert: /c.pem\n  key: /k.pem\n": "https://inbox.example.test:8783",
 	} {
 		cfg, err := Load(write(t, body))
