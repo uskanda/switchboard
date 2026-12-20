@@ -175,15 +175,75 @@ func TestAReplyStartsTheFixCountOver(t *testing.T) {
 	}
 }
 
-func TestAPersonsPushEndsTheWatch(t *testing.T) {
-	w := newCI(t, "", nil)
+// personsCommit is a commit a person pushed to the pull request on top of the agent's, from outside switchboard.
+const personsCommit = "8739520aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// A commit pushed from outside switchboard is watched in place of the agent's; once its CI passes, a done names it,
+// so that the inbox merges it (ADR-078). The done fixes nothing and starts no run.
+func TestAPersonsPushGetsADoneOnceItsCIPasses(t *testing.T) {
+	w := newCI(t, "", func(c *config.Config) { c.Comments.Language = "ja" })
 	sha := w.syncHead()
-	w.f.SetPRHead(0, "0000000000000000000000000000000000000000")
-	w.f.SetChecks("o", "r", sha, failedCheck("test", 7))
+	w.f.SetChecks("o", "r", sha, forge.Check{Name: "test", Done: true, Conclusion: forge.Success})
+	w.f.SetPRHead(0, personsCommit)
+	w.f.SetChecks("o", "r", personsCommit, forge.Check{Name: "test"})
+	w.poll()
 	w.poll()
 	w.settle()
-	if w.starts() != 1 || w.a.watching() {
-		t.Fatalf("starts=%d watching=%v", w.starts(), w.a.watching())
+	if !w.a.watching() || len(w.posts(w.ref)) != 1 {
+		t.Fatalf("watching=%v posts=%d: the person's commit is watched while its CI runs, and nothing is posted", w.a.watching(), len(w.posts(w.ref)))
+	}
+	w.f.SetChecks("o", "r", personsCommit, forge.Check{Name: "test", Done: true, Conclusion: forge.Success})
+	w.poll()
+	w.settle()
+	p := w.lastPost(w.ref)
+	if len(w.posts(w.ref)) != 2 || p.Marker.State != marker.Done || p.Marker.SHA != personsCommit || p.Marker.CR != 1 || p.Marker.Fix != "" {
+		t.Fatalf("posts=%d marker=%+v\n%s", len(w.posts(w.ref)), p.Marker, p.Body)
+	}
+	if !strings.Contains(p.Body, "switchboardの外から、変更要求にコミットがpushされました（"+sha[:7]+" → 8739520）") || !strings.Contains(p.Body, "受信箱からは8739520をマージします") {
+		t.Fatalf("the done does not say what was pushed:\n%s", p.Body)
+	}
+	if w.starts() != 1 || w.labels(w.ref) != "agent:done" || !w.a.watched(w.ref) || w.a.watching() {
+		t.Fatalf("starts=%d labels=%q watched=%v watching=%v: only the conflict watch goes on", w.starts(), w.labels(w.ref), w.a.watched(w.ref), w.a.watching())
+	}
+	if !w.audit.has("ci.adopted", func(e map[string]any) bool { return e["sha"] == personsCommit }) {
+		t.Error("the done of the person's commit is not in the audit log")
+	}
+	w.later(w.cfg.Agent.ReconcileInterval)
+	w.poll()
+	w.settle()
+	if len(w.posts(w.ref)) != 2 || !w.a.watched(w.ref) {
+		t.Fatalf("posts=%d watched=%v: the done is posted once", len(w.posts(w.ref)), w.a.watched(w.ref))
+	}
+}
+
+// A commit pushed from outside switchboard whose CI fails is not fixed: the watch ends, and nothing is posted.
+func TestAPersonsPushWithAFailedCIEndsTheWatch(t *testing.T) {
+	w := newCI(t, "", nil)
+	sha := w.syncHead()
+	w.f.SetPRHead(0, personsCommit)
+	w.f.SetChecks("o", "r", sha, failedCheck("test", 7))
+	w.f.SetChecks("o", "r", personsCommit, failedCheck("test", 8))
+	w.poll()
+	w.poll()
+	w.settle()
+	if w.starts() != 1 || w.a.watched(w.ref) || len(w.posts(w.ref)) != 1 {
+		t.Fatalf("starts=%d watched=%v posts=%d", w.starts(), w.a.watched(w.ref), len(w.posts(w.ref)))
+	}
+}
+
+// After a restart, the watch starts from the agent's latest done and finds the person's commit again.
+func TestAPersonsPushIsFoundAfterARestart(t *testing.T) {
+	w := newCI(t, "", nil)
+	w.passCI()
+	w.f.SetPRHead(0, personsCommit)
+	w.f.SetChecks("o", "r", personsCommit, forge.Check{Name: "test", Done: true, Conclusion: forge.Success})
+	w.agentWith(func(a *Agent) { a.Now = w.now })
+	w.poll()
+	w.poll()
+	w.settle()
+	p := w.lastPost(w.ref)
+	if p.Marker.State != marker.Done || p.Marker.SHA != personsCommit {
+		t.Fatalf("marker=%+v\n%s", p.Marker, p.Body)
 	}
 }
 

@@ -32,6 +32,9 @@ type texts struct {
 	baseNote string
 	// The done post of the base merged once it is green again (branch).
 	baseMerged string
+	// The done post of a commit pushed from outside switchboard, once its CI passed (the commit of the agent's
+	// latest done, the commit pushed).
+	adopted string
 	// The wait after the CI failed for good: the title, the lead (change request, fixes made, limit; or the change
 	// request alone when fixes are off), the headings, and the reply hint.
 	ciTitle, ciFailed, ciNoFixes, ciChecks, ciAttempts, ciAttempt, ciLog, ciReply string
@@ -147,6 +150,7 @@ var english = texts{
 	fixConflict: "The change request conflicts with the base branch, so the agent merges the base (%d/%d).",
 	fixRequeued: "Taken up from the queue (requeue %d/%d).",
 	baseMerged:  "The CI of the base branch %s passes again, so the agent merged the base into this branch. The CI runs again.",
+	adopted:     "Commits were pushed to the change request from outside switchboard (%s → %s). Their CI ended without a failure, so the inbox now merges %[2]s.",
 
 	requeueTitle: "The conflict fix went back to the queue",
 	requeued:     "%s still conflicts with the base branch after %d automatic fix run(s), so the issue went back to the end of the queue (requeue %d/%d). When its turn comes, the agent fixes the conflict again and counts the fixes from 1.",
@@ -264,6 +268,7 @@ var japanese = texts{
 	fixConflict: "変更要求がbaseと衝突しているので、baseとの衝突を解消します（%d/%d）。",
 	fixRequeued: "順番待ちから再開しました（入り直し%d/%d）。",
 	baseMerged:  "base（%s）のCIが緑に戻ったので、baseを取り込みました。CIをもう一度見ます。",
+	adopted:     "switchboardの外から、変更要求にコミットがpushされました（%s → %s）。そのCIが失敗なく終わったので、受信箱からは%[2]sをマージします。",
 
 	requeueTitle: "衝突の直しを順番待ちに回しました",
 	requeued:     "%sは、%d回自動で直した後もbaseと衝突しています。issueを順番待ちの最後尾に戻しました（入り直し%d/%d）。順番が来たら、直す回数を1から数え直して、もう一度衝突を直します。",

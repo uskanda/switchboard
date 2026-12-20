@@ -197,7 +197,7 @@ func (a *Agent) takeBase(ctx context.Context, ref forge.IssueRef, w *watch) {
 		return
 	case workspace.MergeNone:
 		a.Audit.Log("ci.base.noop", map[string]any{"issue": ref.String(), "base": w.project.BaseBranch})
-		a.ciOver(ref, w, "the base passes again with nothing to merge")
+		a.ciOver(ctx, ref, w, "the base passes again with nothing to merge")
 		return
 	}
 	if err := sp.Push(ctx); err != nil {

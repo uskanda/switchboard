@@ -141,9 +141,11 @@ func TestTheConflictWatchEnds(t *testing.T) {
 		w.f.SetPRHead(0, "0000000000000000000000000000000000000000")
 		w.f.SetConflict(0, true)
 		w.later(w.cfg.Agent.ReconcileInterval)
+		w.poll() // the person's commit is watched in place of the agent's (ADR-078)
+		w.later(w.cfg.Agent.PollInterval)
 		w.poll()
 		w.settle()
-		if w.a.watched(w.ref) || w.starts() != 1 || w.labels(w.ref) != "agent:done" {
+		if w.a.watched(w.ref) || w.starts() != 1 || w.labels(w.ref) != "agent:done" || len(w.posts(w.ref)) != 1 {
 			t.Fatalf("watched=%v starts=%d labels=%q", w.a.watched(w.ref), w.starts(), w.labels(w.ref))
 		}
 	})
@@ -354,6 +356,9 @@ func TestAWaitingConflictFixDoesNotStartOnceTheHeadMoved(t *testing.T) {
 	w.poll()
 	w.f.SetPRHead(0, "0000000000000000000000000000000000000000")
 	w.release(2)
+	w.settle()
+	w.later(w.cfg.Agent.PollInterval)
+	w.poll()
 	w.settle()
 	if w.starts() != 2 || w.labels(w.ref) != "agent:done" || w.a.watched(w.ref) {
 		t.Fatalf("starts=%d labels=%q watched=%v: a person's push ends the watch", w.starts(), w.labels(w.ref), w.a.watched(w.ref))

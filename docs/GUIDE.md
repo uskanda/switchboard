@@ -753,10 +753,11 @@ A conflict with the base comes back each time another PR is merged and the base 
 
 If every check that failed on the PR also fails, under the same name, at the head of the base branch, the agent treats the base as red. It then starts no fix run and counts nothing. The issue stays `agent:done` and gets one comment saying that it waits until the CI of the base passes again. While the base is red, conflicts with it are not fixed either. Once the CI of the base passes, the agent merges the base into the PR's branch without starting claude, pushes, and watches the CI again. If that merge conflicts, it starts a conflict fix run, which counts as a fix.
 
+When someone pushes other commits to the PR's branch from outside switchboard, for example a merge of the base made by hand, the agent watches the CI of the new head instead. Once that CI ends without a failure, the agent posts a done that names the new head and the commit before it, so that the inbox merges the new head. If that CI fails, or the PR conflicts with the base before then, the agent stops watching without writing anything and starts no fix run (ADR-078).
+
 In these cases, the agent stops watching without writing anything:
 
 - The PR is closed or merged
-- Someone pushes other commits to the same branch
 - No CI appears within 10 minutes of the push
 - The CI has not finished 6 hours after the push
 - The token cannot read the CI
