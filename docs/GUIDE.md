@@ -376,25 +376,29 @@ switchboard has not checked whether a service may run with subscription authenti
 
 ### Automatic deploys from GitHub releases
 
-Each push to main that passes ci is published as a GitHub release by `.github/workflows/release.yml`, for hosts that install new builds on their own. The host checks for a newer release on a timer and installs it. Nothing on GitHub connects to the host, and no CI runner runs there.
+Each tag starting with `v` (such as `v1.4.0`) that you push on a commit of main is published as a GitHub release by `.github/workflows/release.yml`, for hosts that install new builds on their own. A merge to main alone deploys nothing. Before building, the workflow checks that the tagged commit is on main and runs the same checks as ci. The host checks for a newer release on a timer and installs it. Nothing on GitHub connects to the host, and no CI runner runs there.
 
 A release has four files:
 
 | File | Contents |
 |---|---|
-| `VERSION` | One line: `<serial> <commit sha> <tag>`. The serial only grows |
+| `VERSION` | One line: `<serial> <commit sha> <tag>`. The serial only grows; the tag is the one you pushed |
 | `switchboard-darwin-arm64.tar.gz` | `bin/switchboard` and `bin/switchboard-web`, built on macOS arm64 |
 | `SHA256SUMS` | SHA-256 of `VERSION` and the tarball |
 | `SHA256SUMS.sig` | `ssh-keygen -Y sign` of `SHA256SUMS` with the namespace `pull-deploy` |
 
-A host verifies the signature with `ssh-keygen -Y verify` and the checksums with `shasum -a 256 -c`, so it needs no extra tools. The tarball also has a build provenance attestation that `gh attestation verify` can check. Only the latest 10 releases are kept.
+A host verifies the signature with `ssh-keygen -Y verify` and the checksums with `shasum -a 256 -c`, so it needs no extra tools. The tarball also has a build provenance attestation that `gh attestation verify` can check.
 
-To turn it on, make an ed25519 key with no passphrase, create the environment `release` in the repository settings with deployments limited to the main branch, and store the private key there as the secret `DEPLOY_SIGNING_KEY`. Give the public key to the hosts as an `allowed_signers` line.
+To turn it on, make an ed25519 key with no passphrase, create the environment `release` in the repository settings with deployments limited to the tag pattern `v*`, and store the private key there as the secret `DEPLOY_SIGNING_KEY`. Give the public key to the hosts as an `allowed_signers` line. To deploy, tag a commit of main and push the tag.
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C switchboard-release -f switchboard-release
 gh secret set DEPLOY_SIGNING_KEY --env release --repo <owner>/switchboard < switchboard-release
 echo "switchboard-release namespaces=\"pull-deploy\" $(cat switchboard-release.pub)" > allowed_signers
+```
+
+```bash
+git tag v1.4.0 origin/main && git push origin v1.4.0
 ```
 
 Replacing the binaries restarts the services, so runs in progress stop the same way as with `make restart`.
