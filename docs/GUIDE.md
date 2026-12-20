@@ -368,6 +368,31 @@ Run `switchboard service install` again in these cases:
 
 switchboard has not checked whether a service may run with subscription authentication (`claude.auth: subscription`). Read Claude's terms of use and decide for yourself.
 
+### Automatic deploys from GitHub releases
+
+Each push to main that passes ci is published as a GitHub release by `.github/workflows/release.yml`, for hosts that install new builds on their own. The host checks for a newer release on a timer and installs it. Nothing on GitHub connects to the host, and no CI runner runs there.
+
+A release has four files:
+
+| File | Contents |
+|---|---|
+| `VERSION` | One line: `<serial> <commit sha> <tag>`. The serial only grows |
+| `switchboard-darwin-arm64.tar.gz` | `bin/switchboard` and `bin/switchboard-web`, built on macOS arm64 |
+| `SHA256SUMS` | SHA-256 of `VERSION` and the tarball |
+| `SHA256SUMS.sig` | `ssh-keygen -Y sign` of `SHA256SUMS` with the namespace `pull-deploy` |
+
+A host verifies the signature with `ssh-keygen -Y verify` and the checksums with `shasum -a 256 -c`, so it needs no extra tools. The tarball also has a build provenance attestation that `gh attestation verify` can check. Only the latest 10 releases are kept.
+
+To turn it on, make an ed25519 key with no passphrase, create the environment `release` in the repository settings with deployments limited to the main branch, and store the private key there as the secret `DEPLOY_SIGNING_KEY`. Give the public key to the hosts as an `allowed_signers` line.
+
+```bash
+ssh-keygen -t ed25519 -N '' -C switchboard-release -f switchboard-release
+gh secret set DEPLOY_SIGNING_KEY --env release --repo <owner>/switchboard < switchboard-release
+echo "switchboard-release namespaces=\"pull-deploy\" $(cat switchboard-release.pub)" > allowed_signers
+```
+
+Replacing the binaries restarts the services, so runs in progress stop the same way as with `make restart`.
+
 ### Running on several hosts
 
 The `host` of each project assigns it to a host. Even if a config mistake puts two hosts in charge of the same project, the two never run the same issue. When it takes up an issue, the agent posts a claim comment such as "Started on host ubuntu-a." and then reads the issue again. Only the host whose claim comment came first runs the issue; the others delete their own comments and back off. Both hosts must run this version of switchboard.
