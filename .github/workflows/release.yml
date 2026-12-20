@@ -62,7 +62,9 @@ jobs:
           mkdir -p stage/bin
           install -m 0755 bin/switchboard bin/switchboard-web stage/bin/
           ./stage/bin/switchboard help >/dev/null
-          tar -C stage -czf "$ASSET" bin
+          # Only the two files, with no directory entry and no AppleDouble files: the host refuses anything else.
+          COPYFILE_DISABLE=1 tar -C stage -czf "$ASSET" bin/switchboard bin/switchboard-web
+          tar -tzf "$ASSET"
       - uses: actions/upload-artifact@v4
         with:
           name: package
