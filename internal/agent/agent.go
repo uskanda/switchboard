@@ -658,7 +658,8 @@ type plan struct {
 	kind         runKind  // set by classify
 	planID, okID int64    // for approvedRun: the plan and the comment that approved it; for skippedRun: the plan
 	qNext        int      // for planRun: the number of its first question
-	skippable    bool     // for planRun: it may skip the questions and the approval (the first plan run of an auto cycle)
+	skippable    bool     // for planRun: it may skip the approval (a plan run of an auto cycle that has asked no full round)
+	aligned      bool     // for planRun: a round of alignment questions came before it in the cycle (ADR-080)
 	fix          *fixInfo // for fixRun: what it fixes
 }
 

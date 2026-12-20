@@ -62,10 +62,11 @@ func isApproval(body, word string) bool {
 
 // classify sets the kind of the run of pl. For a start, pl.start and pl.mode are set already: the run begins a new
 // cycle. Otherwise the cycle and its mode are read from the agent's posts. word is the approval word. A plan run of
-// an auto cycle may skip the questions and the approval only while the cycle has neither: it is its first plan run,
-// or one after a run that ended without posting either.
+// an auto cycle may skip the approval only while the cycle has posted no plan and no full round of questions: it is
+// its first plan run, one after a run that ended without posting either, or one after a round of alignment
+// questions (ADR-080), which is then aligned.
 func (pl *plan) classify(word string) {
-	pl.skippable = false
+	pl.skippable, pl.aligned = false, false
 	if pl.kind == conflictRun {
 		return
 	}
@@ -95,7 +96,11 @@ func (pl *plan) classify(word string) {
 		case m.Reason == marker.PlanReady:
 			latest = i
 		case m.Reason == marker.PlanQuestions:
-			asked = true
+			if m.Align && mode == marker.ModeAuto {
+				pl.aligned = true
+			} else {
+				asked = true
+			}
 			if m.Q > 0 {
 				pl.qNext = m.Q + 1
 			}
@@ -103,6 +108,7 @@ func (pl *plan) classify(word string) {
 	}
 	if latest < 0 {
 		pl.skippable = mode == marker.ModeAuto && !asked
+		pl.aligned = pl.aligned && pl.skippable
 		return
 	}
 	for i := latest + 1; i < len(pl.comments); i++ {

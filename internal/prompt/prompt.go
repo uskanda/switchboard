@@ -221,12 +221,12 @@ An earlier run of this issue finished, and switchboard pushed its work. Then som
 }
 
 // SkippedSystem returns the system prompt of a run that implements the plan a plan run posted in comment planID when
-// it skipped the questions and the approval: the rules of System, and the comment that holds the plan.
+// it skipped the approval: the rules of System, and the comment that holds the plan.
 func SkippedSystem(lang, base string, planID int64) string {
 	return System(lang, base) + fmt.Sprintf(`
 ## The plan
 
-Your plan run found that the issue and the trusted comments settle every design decision, so the questions and the approval were skipped, and it posted the plan in comment %d. Implement that plan.
+Your plan run found that the issue, the trusted comments and any answers to its alignment questions settle the design, so the plan approval was skipped, and it posted the plan in comment %d. Implement that plan, with the assumptions it states.
 Do not reopen decisions that the issue's comments already settled. End with status "waiting" only for a decision the plan does not cover.
 `, planID)
 }
@@ -234,33 +234,43 @@ Do not reopen decisions that the issue's comments already settled. End with stat
 // PlanSystem returns the system prompt of a run in the plan stage. word is the approval word; extra, when not
 // blank, is the user's additional instructions, added last.
 func PlanSystem(lang, base, word, extra string) string {
-	return planSystem(lang, base, word, extra, false)
+	return planSystem(lang, base, word, extra, "")
 }
 
-// PlanSkipSystem is PlanSystem for the first plan run of a cycle that may skip the questions and the approval
-// (plan_first: auto): it also says when and how to declare implement.
-func PlanSkipSystem(lang, base, word, extra string) string {
-	return planSystem(lang, base, word, extra, true)
+// PlanSkipSystem is PlanSystem for a plan run of a cycle that may skip the plan approval (plan_first: auto): it also
+// says when and how to declare implement. aligned tells that the run follows a round of alignment questions, which
+// the owner answered: it may then implement or go back to the full plan stage, but not align again.
+func PlanSkipSystem(lang, base, word, extra string, aligned bool) string {
+	if aligned {
+		return planSystem(lang, base, word, extra, planAligned)
+	}
+	return planSystem(lang, base, word, extra, planSkip)
 }
 
-// planSkip is the section of PlanSkipSystem, before the language.
+// planSkip is the section of PlanSkipSystem for the first plan run of an auto cycle, before the language.
 const planSkip = `
 ## Skipping the questions and the approval
 
-This run may skip the plan stage, when the requirements are clear already.
-- Skip only when the issue and the trusted comments settle every design decision, so that you have not a single question to ask. Then end with status "implement" instead of "plan": put the plan, in Markdown, in "plan", and its "title" as for a plan. switchboard posts the plan and starts the implementation at once, without waiting for an approval.
-- When in doubt, ask: end with status "questions". A wrong skip builds what the owner did not ask for; a question costs only a reply.
-- Checks alone are no reason to skip: when the only questions left are checks, end with status "plan", with their answers among the decisions it rests on, so that the owner approves them.
+This run decides how much of the plan stage the issue needs. Read the issue and the code first, then take the first of these three ways that fits.
+- Implement at once, when the change is small (one clear purpose, a few files) and nothing in it can be misread: the issue and the trusted comments settle every decision, or the only open points are checks (their recommended answer follows from the issue, the code or the existing conventions). End with status "implement": put the plan, in Markdown, in "plan", with the answers of those checks under a heading "Assumptions", and its "title" as for a plan. switchboard posts the plan and starts the implementation at once, without waiting for an approval.
+- Align first, when the change is small but a few points (at most 3) need the owner's answer before you can build it, and none of them decides the scope or the direction of the work. End with status "align" and those points in "questions", shaped as for status "questions". After the owner answers, the next plan run implements without asking to approve a plan.
+- Otherwise go through the full plan stage: end with status "questions" or "plan" as described above. Take this way when the change is large, touches many parts or a design others depend on, or when an open point decides the scope or the direction.
+- When unsure whether a point is a check, make it a question. A wrong skip builds what the owner did not ask for; a question costs only a reply.
 `
 
-func planSystem(lang, base, word, extra string, skippable bool) string {
+// planAligned is the section of PlanSkipSystem for the plan run after a round of alignment questions.
+const planAligned = `
+## After the alignment questions
+
+The owner has answered the alignment questions of this cycle; their reply is among the comments. The plan approval may be skipped now.
+- When the answers settle every point and the change is still small, end with status "implement": put the plan, in Markdown, in "plan", with the answers it rests on under a heading "Assumptions", and its "title" as for a plan. switchboard posts the plan and starts the implementation at once, without waiting for an approval.
+- When an answer widened the scope or opened decisions that need more than a short reply, go through the full plan stage: end with status "questions" or "plan" as described above. The owner then approves the plan before anything is implemented.
+`
+
+func planSystem(lang, base, word, extra, skip string) string {
 	name := languages[lang]
 	if name == "" {
 		name = "English"
-	}
-	skip := ""
-	if skippable {
-		skip = planSkip
 	}
 	s := fmt.Sprintf(`# Rules of this switchboard run: the plan stage
 

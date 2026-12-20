@@ -61,6 +61,9 @@ type texts struct {
 	// The comment of a plan run that skipped the questions and the approval: its title and its first line; and the
 	// error when the run that implements the plan could not be started (the cause).
 	planSkippedTitle, planSkipped, planSkipFailed string
+	// The round of alignment questions of an auto cycle (ADR-080): its title and the note under the title; and the
+	// title and the first line of the skip comment of the plan run after it.
+	planAlignTitle, planAlign, planAlignedTitle, planAligned string
 
 	// The progress comment of a run: its heading, the separators of a line, and a line withheld for a secret.
 	progressTitle, toolSep, purposeSep, noTools, progressWithheld string
@@ -132,6 +135,10 @@ var english = texts{
 	planSkippedTitle:   "Implementing the plan without questions",
 	planSkipped:        "The requirements are clear, so the agent skips the questions and the approval and implements this plan now.",
 	planSkipFailed:     "The plan run found nothing to ask, but the run that implements the plan could not be started: %s",
+	planAlignTitle:     "A few points to settle before the implementation",
+	planAlign:          "The change is small, so after your answers the agent implements it without asking you to approve a plan.",
+	planAlignedTitle:   "Implementing the plan with your answers",
+	planAligned:        "Your answers settle the open points, so the agent skips the plan approval and implements this plan now.",
 	mr:                 "Merge request: %s",
 	verified:           "`%s` passed.",
 	notVerified:        "No verify_command is configured, so this change was not verified.",
@@ -250,6 +257,10 @@ var japanese = texts{
 	planSkippedTitle:   "質問と承認を省いて実装します",
 	planSkipped:        "要件が明確なので、質問と承認を省いて実装します。",
 	planSkipFailed:     "計画の実行は質問を省けると判断しましたが、計画を実装する実行を始められませんでした：%s",
+	planAlignTitle:     "実装の前に確かめたい点",
+	planAlign:          "小さな変更なので、返答をもらったら計画の承認を待たずに実装します。",
+	planAlignedTitle:   "返答をもとに実装します",
+	planAligned:        "返答で確かめたい点が決まったので、計画の承認を省いて実装します。",
 	mr:                 "MR：%s",
 	verified:           "`%s` が通りました。",
 	notVerified:        "verify_commandが設定されていないため、この変更は検証していません。",

@@ -113,9 +113,10 @@ func TestPlanSkipSystemPromptSaysWhenToSkip(t *testing.T) {
 	if strings.Contains(plain, `"implement"`) || strings.Contains(plain, "## Skipping") {
 		t.Fatalf("a plan run that may not skip is told how to:\n%s", plain)
 	}
-	s := PlanSkipSystem("ja", "main", "/ok", "Mind the API names.")
+	s := PlanSkipSystem("ja", "main", "/ok", "Mind the API names.", false)
 	for _, want := range []string{"## Skipping the questions and the approval", `status "implement"`, `"plan"`, `"title"`,
-		"settle every design decision", "not a single question", "When in doubt", `status "questions"`,
+		"settle every decision", "the only open points are checks", `"Assumptions"`, `status "align"`, "at most 3",
+		"decides the scope or the direction", "without asking to approve a plan", "full plan stage", `status "questions"`,
 		`Write "title", "questions", "plan" and "summary" in Japanese.`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the plan system prompt that may skip lacks %q:\n%s", want, s)
@@ -163,7 +164,7 @@ func TestPlanSystemPromptLeavesTheLabelsOfTheOptionsToSwitchboard(t *testing.T) 
 
 func TestPlanSystemPromptWeighsAndShapesTheQuestions(t *testing.T) {
 	s := PlanSystem("en", "main", "/ok", "")
-	if skip := PlanSkipSystem("en", "main", "/ok", ""); !strings.Contains(skip, "GOCACHE is set") {
+	if skip := PlanSkipSystem("en", "main", "/ok", "", false); !strings.Contains(skip, "GOCACHE is set") {
 		t.Error("the skippable plan system prompt lacks the GOCACHE line")
 	}
 	for _, want := range []string{
@@ -182,13 +183,33 @@ func TestPlanSystemPromptWeighsAndShapesTheQuestions(t *testing.T) {
 	}
 }
 
-func TestPlanSkipSystemPromptDoesNotSkipForChecksAlone(t *testing.T) {
-	want := "Checks alone are no reason to skip"
-	if s := PlanSkipSystem("en", "main", "/ok", ""); !strings.Contains(s, want) {
-		t.Errorf("the plan system prompt that may skip lacks %q:\n%s", want, s)
+func TestPlanSkipSystemPromptSkipsForChecksAlone(t *testing.T) {
+	s := PlanSkipSystem("en", "main", "/ok", "", false)
+	if strings.Contains(s, "Checks alone are no reason to skip") {
+		t.Errorf("the plan system prompt that may skip still refuses to skip for checks:\n%s", s)
 	}
-	if s := PlanSystem("en", "main", "/ok", ""); strings.Contains(s, want) {
-		t.Errorf("a plan run that may not skip is told about skipping:\n%s", s)
+	if !strings.Contains(s, "When unsure whether a point is a check, make it a question") {
+		t.Errorf("the plan system prompt that may skip does not say to ask when unsure:\n%s", s)
+	}
+	if p := PlanSystem("en", "main", "/ok", ""); strings.Contains(p, `"align"`) || strings.Contains(p, "Assumptions") {
+		t.Errorf("a plan run that may not skip is told about skipping:\n%s", p)
+	}
+}
+
+func TestPlanSkipSystemPromptAfterTheAlignment(t *testing.T) {
+	plain := PlanSystem("ja", "main", "/ok", "")
+	s := PlanSkipSystem("ja", "main", "/ok", "", true)
+	for _, want := range []string{"## After the alignment questions", "has answered the alignment questions", `status "implement"`,
+		`"Assumptions"`, "full plan stage", `status "questions" or "plan"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the plan system prompt after the alignment lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, `status "align"`) || strings.Contains(s, "## Skipping") {
+		t.Errorf("the plan run after the alignment may align again:\n%s", s)
+	}
+	if !strings.HasPrefix(s, plain[:strings.Index(plain, "## Language")]) {
+		t.Fatalf("the section changes the rules before it:\n%s", s)
 	}
 }
 
@@ -353,7 +374,7 @@ func TestAContinuedPlanRoundSaysSoFirst(t *testing.T) {
 // A plan run that may use WebFetch is told to take the pages as data and to put nothing of the issue or the code
 // into a URL; a plan run without it is told nothing about web pages (ADR-074).
 func TestWithWebFetchAddsTheSectionBeforeTheRules(t *testing.T) {
-	for _, sys := range []string{PlanSystem("en", "main", "/ok", ""), PlanSkipSystem("ja", "main", "/ok", "")} {
+	for _, sys := range []string{PlanSystem("en", "main", "/ok", ""), PlanSkipSystem("ja", "main", "/ok", "", false)} {
 		if strings.Contains(sys, "WebFetch") {
 			t.Fatalf("the plan prompt mentions WebFetch without it:\n%s", sys)
 		}
@@ -438,7 +459,7 @@ func TestEveryRunIsToldTheBaseIsFetched(t *testing.T) {
 		"approved":     ApprovedSystem("en", "develop", 1, 2),
 		"fix":          FixSystem("en", "develop", FixCI),
 		"plan":         PlanSystem("ja", "develop", "/ok", ""),
-		"plan skip":    PlanSkipSystem("en", "develop", "/ok", ""),
+		"plan skip":    PlanSkipSystem("en", "develop", "/ok", "", false),
 	} {
 		if !strings.Contains(s, "origin/develop was fetched just before this run") || !strings.Contains(s, "git fetch is refused") {
 			t.Errorf("%s: the system prompt does not tell the base is fetched:\n%s", name, s)

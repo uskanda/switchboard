@@ -330,7 +330,7 @@ type PlanFirst string
 // The values of plan_first.
 const (
 	PlanAlways PlanFirst = "always" // plan, and wait for the approval, as the plan label does
-	PlanAuto   PlanFirst = "auto"   // plan, unless the first plan run finds nothing left to ask
+	PlanAuto   PlanFirst = "auto"   // plan, unless the first plan run finds the change small and clear (ADR-080)
 	PlanNever  PlanFirst = "never"  // implement at once, as the go label does
 )
 
