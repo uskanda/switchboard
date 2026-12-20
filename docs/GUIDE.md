@@ -139,11 +139,17 @@ You can have the agent ask its questions in issue comments before it implements 
 - `agent:plan`: starts with a plan
 - `agent:go`: implements right away
 
-For `agent:ready` with `plan_first: auto`, the first plan run decides whether to skip the plan stage. It skips only when the issue and the trusted comments settle every design decision and nothing is left to ask. When in doubt, it asks. If it skips, it comments the plan with this first line:
+For `agent:ready` with `plan_first: auto`, the first plan run reads the issue and the code and decides how much of the plan stage the issue needs (ADR-080). It takes the first of these that fits:
+
+- **Implement at once**: the change is small (one clear purpose, a few files) and cannot be misread. Either nothing is left to decide, or the only open points are checks, whose recommended answer follows from the issue, the code, or the existing conventions. The answers of those checks go into the plan under "Assumptions".
+- **Align first**: the change is small, but up to 3 points need your answer, and none of them decides the scope or the direction. The run posts them as questions under the title "A few points to settle before the implementation". After you answer, the next plan run implements without asking you to approve a plan. If your answers widen the scope or open new decisions, it goes back to the full plan stage instead.
+- **Full plan stage**: anything else, such as a large change or a question about the scope or the direction. The run asks its questions and waits for plan approval, as with `agent:plan`.
+
+When unsure whether a point is a check, the run asks. When it skips the approval, it comments the plan with this first line:
 
 > The requirements are clear, so the agent skips the questions and the approval and implements this plan now.
 
-Without waiting, it then moves on to the implementation run under the same start, and that run implements the plan in the comment. The comment keeps a record on the issue of what the agent set out to build. Replies after a skip go to implementation runs, as in a cycle started with `agent:go`. Only the first plan run of a cycle can skip. An issue that has asked a question once waits for plan approval as before.
+After an alignment round, the first line is "Your answers settle the open points, so the agent skips the plan approval and implements this plan now." Without waiting, it then moves on to the implementation run under the same start, and that run implements the plan in the comment. The comment keeps a record on the issue of what the agent set out to build. Replies after a skip go to implementation runs, as in a cycle started with `agent:go`. Once a cycle has asked a full round of questions, it waits for plan approval as before.
 
 A run in the plan stage changes no files. It may use only the read tools and `git status`, `git diff`, and `git log`. If the worktree has changes after the run ends, the agent discards them. The run neither pushes nor opens a PR. It asks about all the open decisions in one comment, each with a recommended answer. Once nothing is left to decide, it comments the plan. Both end in `agent:waiting`, with the wait reasons `plan-questions` and `plan`.
 

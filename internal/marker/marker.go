@@ -37,9 +37,12 @@ type Marker struct {
 	At      time.Time
 	Mode    string // on a claim made from a start label: plan, auto or direct; direct on the claim of a plan run's skip
 	Q       int    // on a post of plan questions: the number of its last question
-	SHA     string // on a done post: the commit pushed, whose CI the agent watches
-	CR      int    // on a done post: the number of the change request
-	Fix     string // on the done post of a fix run: what it fixed (CI, Push, Conflict or Base); empty on any other post
+	// Align, on a post of plan questions of an auto cycle, marks a round of alignment: after its answers the next
+	// plan run may still skip the plan approval (ADR-080).
+	Align bool
+	SHA   string // on a done post: the commit pushed, whose CI the agent watches
+	CR    int    // on a done post: the number of the change request
+	Fix   string // on the done post of a fix run: what it fixed (CI, Push, Conflict or Base); empty on any other post
 	// Until, on a queued comment of a paused host or the wait of a fix run that hit a limit: when runs start again.
 	Until time.Time
 	// Requeue, on the claim of a fix run taken up from the queue after the conflict fixes ran out: its round, from 1.
@@ -50,7 +53,8 @@ type Marker struct {
 const (
 	ModePlan   = "plan"
 	ModeDirect = "direct"
-	// ModeAuto is a cycle that plans, unless its first plan run finds nothing left to ask (plan_first: auto).
+	// ModeAuto is a cycle that plans, unless its first plan run finds the change small and clear, or clear after a
+	// round of alignment questions (plan_first: auto, ADR-080).
 	ModeAuto      = "auto"
 	PlanQuestions = "plan-questions"
 	PlanReady     = "plan"
@@ -125,6 +129,9 @@ func (m Marker) Format() string {
 	if m.Q != 0 {
 		fmt.Fprintf(&b, " q=%d", m.Q)
 	}
+	if m.Align {
+		b.WriteString(" align=1")
+	}
 	add("sha", m.SHA)
 	if m.CR != 0 {
 		fmt.Fprintf(&b, " cr=%d", m.CR)
@@ -174,6 +181,8 @@ func Parse(body string) (*Marker, bool) {
 			m.At, _ = time.Parse(time.RFC3339, v)
 		case "mode":
 			m.Mode = v
+		case "align":
+			m.Align = v == "1"
 		case "q":
 			m.Q, _ = strconv.Atoi(v)
 		case "sha":

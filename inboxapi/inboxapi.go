@@ -256,7 +256,7 @@ type AddProjectRequest struct {
 // The values of a project's plan_first: how its ready label starts.
 const (
 	PlanAlways = "always" // with a plan that waits for approval
-	PlanAuto   = "auto"   // with a plan, unless the first plan run finds nothing left to ask
+	PlanAuto   = "auto"   // with a plan, unless the first plan run finds the change small and clear (ADR-080)
 	PlanNever  = "never"  // with the implementation at once
 )
 

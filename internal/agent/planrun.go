@@ -16,11 +16,13 @@ import (
 	"github.com/uskanda/switchboard/internal/workspace"
 )
 
-// PlanSchema is the JSON schema of the declaration that ends a run in the plan stage; PlanSkipSchema that of a plan
-// run that may skip the questions and the approval, which may also declare implement.
+// PlanSchema is the JSON schema of the declaration that ends a run in the plan stage; PlanSkipSchema that of the first
+// plan run of an auto cycle, which may also declare implement or align; PlanAlignedSchema that of the plan run after
+// the alignment questions, which may also declare implement.
 const (
-	PlanSchema     = planSchemaHead + `"enum":["questions","plan"]` + planSchemaTail
-	PlanSkipSchema = planSchemaHead + `"enum":["questions","plan","implement"]` + planSchemaTail
+	PlanSchema        = planSchemaHead + `"enum":["questions","plan"]` + planSchemaTail
+	PlanSkipSchema    = planSchemaHead + `"enum":["questions","plan","implement","align"]` + planSchemaTail
+	PlanAlignedSchema = planSchemaHead + `"enum":["questions","plan","implement"]` + planSchemaTail
 )
 
 const (
@@ -36,8 +38,15 @@ const (
 		`"image":{"type":"string"},"option_images":{"type":"object","additionalProperties":{"type":"string"}}}}}}}`
 )
 
-// planImplement is the status of a plan run that skips the questions and the approval.
-const planImplement = "implement"
+// planImplement is the status of a plan run that skips the approval; planAlign that of a plan run that asks a few
+// questions, after whose answers the next plan run may skip the approval.
+const (
+	planImplement = "implement"
+	planAlign     = "align"
+)
+
+// maxAlign is the most questions a round of alignment may ask; a declaration of more is posted as a full round.
+const maxAlign = 3
 
 // PlanQuestion is one question of a plan round: its options, which switchboard labels A, B, C… in order, the label of
 // the option the run recommends and why, its weight, and a Mermaid diagram of what it asks, if any.
@@ -102,8 +111,9 @@ type PlanDeclaration struct {
 }
 
 // planDeclaration reads the declaration of a plan run from res, or says why the run ended abnormally. Only a run
-// that may skip (skippable) may declare implement.
-func planDeclaration(res *claudecode.Result, skippable bool) (*PlanDeclaration, string) {
+// that may skip (skippable) may declare implement, and only one that has not aligned yet may declare align. An align
+// of more than maxAlign questions is read as a full round of questions.
+func planDeclaration(res *claudecode.Result, skippable, aligned bool) (*PlanDeclaration, string) {
 	raw, problem := structured(res)
 	if problem != "" {
 		return nil, problem
@@ -114,7 +124,7 @@ func planDeclaration(res *claudecode.Result, skippable bool) (*PlanDeclaration, 
 	if err := dec.Decode(&d); err != nil {
 		return nil, "the structured output does not match the schema: " + err.Error()
 	}
-	known := d.Status == "questions" || d.Status == "plan" || d.Status == planImplement && skippable
+	known := d.Status == "questions" || d.Status == "plan" || skippable && (d.Status == planImplement || d.Status == planAlign && !aligned)
 	if known && strings.TrimSpace(d.Title) == "" {
 		return nil, "the structured output has no title"
 	}
@@ -122,7 +132,7 @@ func planDeclaration(res *claudecode.Result, skippable bool) (*PlanDeclaration, 
 		return nil, fmt.Sprintf("the structured output has the status %q", d.Status)
 	}
 	switch d.Status {
-	case "questions":
+	case "questions", planAlign:
 		if len(d.Questions) == 0 {
 			return nil, "the structured output has no questions"
 		}
@@ -132,6 +142,9 @@ func planDeclaration(res *claudecode.Result, skippable bool) (*PlanDeclaration, 
 			}
 		}
 		d.Questions = weighedOrder(d.Questions)
+		if d.Status == planAlign && len(d.Questions) > maxAlign {
+			d.Status = "questions"
+		}
 	default: // plan, implement
 		if strings.TrimSpace(d.Plan) == "" {
 			return nil, "the structured output has no plan"
@@ -269,6 +282,10 @@ func planToolsFor(prototype, images, fetch bool, extra ...[]string) []string {
 // them: the first question that only confirms the recommended answer starts under a heading of its own.
 func (o *outcome) planQuestions(d *PlanDeclaration, first int, fetched []string, denials []claudecode.Denial, discarded bool, word string) *outcome {
 	parts := []string{o.planTitleLine(d)}
+	align := d.Status == planAlign
+	if align {
+		parts = append(parts, o.msg.planAlign)
+	}
 	if s := strings.TrimSpace(d.Summary); s != "" {
 		parts = append(parts, s)
 	}
@@ -284,8 +301,12 @@ func (o *outcome) planQuestions(d *PlanDeclaration, first int, fetched []string,
 	}
 	parts = append(parts, strings.Join(qs, "\n\n---\n\n"))
 	parts = append(parts, o.planTail(fetched, denials, discarded, fmt.Sprintf(o.msg.planQuestionsHint, word, word))...)
-	o.set("waiting", marker.PlanQuestions, o.msg.planQuestionsTitle, parts...)
-	o.Q = first + len(d.Questions) - 1
+	title := o.msg.planQuestionsTitle
+	if align {
+		title = o.msg.planAlignTitle
+	}
+	o.set("waiting", marker.PlanQuestions, title, parts...)
+	o.Q, o.Align = first+len(d.Questions)-1, align
 	return o
 }
 
@@ -343,10 +364,14 @@ func (o *outcome) planText(d *PlanDeclaration, fetched []string, denials []claud
 
 // planSkip ends a plan run that skipped the questions and the approval: its comment, with the plan, is posted as the
 // claim of the run that implements it (skipAgain), and nothing is written back for the plan run.
-func (o *outcome) planSkip(d *PlanDeclaration, fetched []string, denials []claudecode.Denial, discarded bool) *outcome {
-	parts := []string{o.planTitleLine(d), o.msg.planSkipped, strings.TrimSpace(d.Plan)}
+func (o *outcome) planSkip(d *PlanDeclaration, fetched []string, denials []claudecode.Denial, discarded, aligned bool) *outcome {
+	title, first := o.msg.planSkippedTitle, o.msg.planSkipped
+	if aligned {
+		title, first = o.msg.planAlignedTitle, o.msg.planAligned
+	}
+	parts := []string{o.planTitleLine(d), first, strings.TrimSpace(d.Plan)}
 	parts = append(parts, o.planNotes(fetched, denials, discarded)...)
-	o.skip = "### " + o.msg.planSkippedTitle + "\n\n" + strings.Join(parts, "\n\n")
+	o.skip = "### " + title + "\n\n" + strings.Join(parts, "\n\n")
 	return o
 }
 
