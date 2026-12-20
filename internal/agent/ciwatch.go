@@ -42,6 +42,12 @@ type watch struct {
 	baseNoted bool
 	// baseDone is the done of the base merged into the branch, kept until it is posted, so that a retry posts it.
 	baseDone *outcome
+	// adoptFrom is the commit of the agent's latest done post while sha is a commit pushed to the change request from
+	// outside switchboard (ADR-078). Once the CI stage of sha ends without a failure, the agent posts a done naming
+	// sha, kept in adoptDone until it is posted, so that the inbox merges sha. A failure or a conflict before that ends
+	// the watch, as a person's push did before.
+	adoptFrom string
+	adoptDone *outcome
 }
 
 const (
@@ -89,14 +95,18 @@ func (a *Agent) unwatch(ref forge.IssueRef, why string) {
 	a.Audit.Log("ci.watch.ended", map[string]any{"issue": ref.String(), "reason": why})
 }
 
-// ciOver ends the CI stage of the watch of ref, for why: the change request is still watched for conflicts.
-func (a *Agent) ciOver(ref forge.IssueRef, w *watch, why string) {
+// ciOver ends the CI stage of the watch of ref, for why: the change request is still watched for conflicts. A commit
+// pushed from outside switchboard gets its done post then (ADR-078).
+func (a *Agent) ciOver(ctx context.Context, ref forge.IssueRef, w *watch, why string) {
 	a.mu.Lock()
 	w.conflictsOnly = true
 	w.checked = a.now()
 	a.mu.Unlock()
 	a.logf("%s: stopped watching the CI: %s; still watching for conflicts with the base", ref, why)
 	a.Audit.Log("ci.watch.ended", map[string]any{"issue": ref.String(), "reason": why})
+	if w.adoptFrom != "" && w.adoptDone == nil {
+		a.adoptOver(ctx, ref, w)
+	}
 }
 
 // watching reports whether the CI of some issue is watched. A watch for conflicts alone does not count: it is read
@@ -308,6 +318,10 @@ func (a *Agent) checkWatch(ctx context.Context, ref forge.IssueRef, w *watch, fo
 		a.writeBaseDone(ctx, ref, w)
 		return
 	}
+	if w.adoptDone != nil {
+		a.writeAdoptDone(ctx, ref, w)
+		return
+	}
 	if w.conflictsOnly && !w.baseWait {
 		if !force && a.now().Sub(w.checked) < a.Config.Agent.ReconcileInterval {
 			return
@@ -326,7 +340,10 @@ func (a *Agent) checkWatch(ctx context.Context, ref forge.IssueRef, w *watch, fo
 		a.unwatch(ref, "the change request was "+st.State)
 		return
 	case st.Head != w.sha:
-		a.unwatch(ref, "the change request moved on to another commit")
+		a.adopt(ref, w, st.Head)
+		return
+	case st.Conflict && w.adoptFrom != "":
+		a.unwatch(ref, "the commit pushed from outside switchboard conflicts with the base")
 		return
 	case st.Conflict:
 		// A conflicting change request gets no CI on GitHub, and the CI it had is moot once the base is merged.
@@ -364,21 +381,76 @@ func (a *Agent) checkWatch(ctx context.Context, ref forge.IssueRef, w *watch, fo
 	case len(checks) == 0:
 		a.endWait(w, "")
 		if age >= ciAppearWithin {
-			a.ciOver(ref, w, "no CI ran on the commit")
+			a.ciOver(ctx, ref, w, "no CI ran on the commit")
 		}
 	case running:
 		a.endWait(w, "")
 		if age >= ciWatchFor {
-			a.ciOver(ref, w, fmt.Sprintf("the CI did not finish within %s", ciWatchFor))
+			a.ciOver(ctx, ref, w, fmt.Sprintf("the CI did not finish within %s", ciWatchFor))
 		}
 	case len(failed) == 0:
 		a.endWait(w, "")
-		a.ciOver(ref, w, "the CI passed")
+		a.ciOver(ctx, ref, w, "the CI passed")
+	case w.adoptFrom != "":
+		a.unwatch(ref, "the CI of the commit pushed from outside switchboard failed")
 	default:
 		if !a.baseHolds(ctx, ref, w, ci, failed) {
 			a.ciFailed(ctx, ref, w, ci, failed)
 		}
 	}
+}
+
+// adopt watches head, a commit pushed to the change request of w from outside switchboard, in place of the commit of
+// w (ADR-078): its CI first, and once that ends without a failure, a done post naming head. Until then the agent's
+// latest done post still names the commit before it, from which the inbox merges.
+func (a *Agent) adopt(ref forge.IssueRef, w *watch, head string) {
+	from := w.adoptFrom
+	if from == "" {
+		from = w.sha
+	}
+	a.logf("%s: the change request moved on from %s to %s outside switchboard; watching its CI to post a done for it", ref, w.sha, head)
+	a.Audit.Log("ci.watch.adopted", map[string]any{"issue": ref.String(), "from": w.sha, "sha": head})
+	a.startWatch(w.project, ref, head, w.cr, a.now())
+	a.mu.Lock()
+	if nw := a.watches[ref]; nw != nil {
+		nw.adoptFrom = from
+	}
+	a.mu.Unlock()
+}
+
+// adoptOver posts the done of the commit of w, pushed from outside switchboard, whose CI stage ended without a
+// failure (ADR-078). The done fixes nothing (no fix=), so a merge the inbox waits to make after a conflict fix
+// (ADR-048) does not take a commit the agent did not make.
+func (a *Agent) adoptOver(ctx context.Context, ref forge.IssueRef, w *watch) {
+	o := &outcome{Run: newID(), State: marker.Done, SHA: w.sha, CR: w.cr, msg: a.msg}
+	o.set(marker.Done, "", a.msg.doneTitle, fmt.Sprintf(a.msg.adopted, shortCommit(w.adoptFrom), shortCommit(w.sha)), a.changeLine(ctx, ref, w))
+	a.mu.Lock()
+	w.adoptDone = o
+	a.mu.Unlock()
+	a.writeAdoptDone(ctx, ref, w)
+}
+
+// writeAdoptDone posts the done of a commit pushed from outside switchboard, kept on w until it is posted; the watch
+// goes on for conflicts with the base, now as the watch of the agent's own done.
+func (a *Agent) writeAdoptDone(ctx context.Context, ref forge.IssueRef, w *watch) {
+	o := w.adoptDone
+	if err := a.writeOut(ctx, ref, o, false); err != nil {
+		a.logf("%s: write back the done of the commit pushed from outside switchboard: %v; tried again at the next poll", ref, err)
+		return
+	}
+	a.mu.Lock()
+	w.adoptFrom, w.adoptDone = "", nil
+	a.mu.Unlock()
+	a.logf("%s: posted a done for %s, pushed from outside switchboard", ref, o.SHA)
+	a.Audit.Log("ci.adopted", map[string]any{"issue": ref.String(), "sha": o.SHA, "run": o.Run})
+}
+
+// shortCommit is the first 7 characters of a commit, as the comments name it.
+func shortCommit(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 // ciError handles a failed read of the CI: a token that may not read it ends the watch, logged once per project;
