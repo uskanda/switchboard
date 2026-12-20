@@ -1,0 +1,121 @@
+name: release
+
+# Publishes each green build of main as a GitHub release that a host can pull and install on its own
+# (docs/GUIDE.md: Automatic deploys). Nothing reaches into the host: the host checks for a newer release on a timer,
+# verifies it and swaps it in.
+#
+# A release carries four assets:
+#   VERSION                       one line: "<serial> <commit sha> <tag>"; the serial only grows
+#   switchboard-darwin-arm64.tar.gz  the files to install, at the paths they take under the install prefix (bin/...)
+#   SHA256SUMS                    shasum -a 256 of the two files above
+#   SHA256SUMS.sig                ssh-keygen -Y sign of SHA256SUMS, namespace "pull-deploy"
+# The tarball also gets a build provenance attestation (gh attestation verify) for anyone who wants to audit it.
+#
+# Signing needs the repository secret DEPLOY_SIGNING_KEY (an ed25519 private key in OpenSSH format) in the environment
+# "release", which should allow the main branch only, so no other branch's workflow can sign.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  ASSET: switchboard-darwin-arm64.tar.gz
+  KEEP_RELEASES: 10
+
+jobs:
+  build:
+    # A run started by hand builds main as it is; one started by ci builds the commit ci checked, and only when it passed.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: macos-15
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/ui/pnpm-lock.yaml
+      - name: make build
+        run: make build
+      - name: Package
+        run: |
+          mkdir -p stage/bin
+          install -m 0755 bin/switchboard bin/switchboard-web stage/bin/
+          ./stage/bin/switchboard help >/dev/null
+          # Only the two files, with no directory entry and no AppleDouble files: the host refuses anything else.
+          COPYFILE_DISABLE=1 tar -C stage -czf "$ASSET" bin/switchboard bin/switchboard-web
+          tar -tzf "$ASSET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ${{ env.ASSET }}
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - name: Version and checksums
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          echo "${{ github.run_number }} $SHA deploy-${{ github.run_number }}" > VERSION
+          sha256sum VERSION "$ASSET" > SHA256SUMS
+          cat VERSION SHA256SUMS
+      - name: Sign
+        env:
+          DEPLOY_SIGNING_KEY: ${{ secrets.DEPLOY_SIGNING_KEY }}
+        run: |
+          if [ -z "$DEPLOY_SIGNING_KEY" ]; then echo "::error::DEPLOY_SIGNING_KEY is not set in the release environment"; exit 1; fi
+          umask 077
+          key="$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SIGNING_KEY" > "$key"
+          ssh-keygen -Y sign -f "$key" -n pull-deploy SHA256SUMS
+          rm -f "$key"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.ASSET }}
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          tag="deploy-${{ github.run_number }}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SHA" --latest \
+            --title "$tag" --notes "Build of $SHA for automatic deploys." \
+            VERSION SHA256SUMS SHA256SUMS.sig "$ASSET"
+      - name: Prune old deploy releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' \
+            | grep '^deploy-' | sort -t- -k2 -n -r | tail -n +$((KEEP_RELEASES + 1)) \
+            | while read -r tag; do gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; done
