@@ -372,25 +372,29 @@ make restart
 
 ### GitHubのリリースからの自動デプロイ
 
-mainへのpushのうちciが通ったものは、`.github/workflows/release.yml` がGitHubのリリースとして公開します。新しいビルドを自分で入れる端末のためのものです。端末は一定の間隔で新しいリリースがあるかを見て、あれば入れます。GitHubから端末へつなぐことはなく、端末でCIのランナーも動かしません。
+mainのコミットに `v` で始まるタグ（`v1.4.0` など）を付けてpushすると、`.github/workflows/release.yml` がGitHubのリリースとして公開します。mainへのマージだけではデプロイしません。ビルドの前に、タグのコミットがmainにあることを確かめ、ciと同じ確認を動かします。新しいビルドを自分で入れる端末のためのものです。端末は一定の間隔で新しいリリースがあるかを見て、あれば入れます。GitHubから端末へつなぐことはなく、端末でCIのランナーも動かしません。
 
 リリースには4つのファイルがあります。
 
 | ファイル | 中身 |
 |---|---|
-| `VERSION` | 1行で `<通し番号> <コミットのsha> <タグ>`。通し番号は増える一方です |
+| `VERSION` | 1行で `<通し番号> <コミットのsha> <タグ>`。通し番号は増える一方で、タグはpushしたものです |
 | `switchboard-darwin-arm64.tar.gz` | macOSのarm64でビルドした `bin/switchboard` と `bin/switchboard-web` |
 | `SHA256SUMS` | `VERSION` とtarのSHA-256 |
 | `SHA256SUMS.sig` | `SHA256SUMS` を名前空間 `pull-deploy` で `ssh-keygen -Y sign` した署名 |
 
-端末は署名を `ssh-keygen -Y verify` で、チェックサムを `shasum -a 256 -c` で確かめます。新しい道具は要りません。tarにはビルドの来歴の証明（attestation）も付くので、`gh attestation verify` でも確かめられます。リリースは新しい10個だけを残します。
+端末は署名を `ssh-keygen -Y verify` で、チェックサムを `shasum -a 256 -c` で確かめます。新しい道具は要りません。tarにはビルドの来歴の証明（attestation）も付くので、`gh attestation verify` でも確かめられます。
 
-使い始めるには、パスフレーズの無いed25519の鍵を作ります。リポジトリの設定で環境 `release` を作り、デプロイできるブランチをmainに絞って、秘密鍵をそこへシークレット `DEPLOY_SIGNING_KEY` として入れます。公開鍵は `allowed_signers` の1行にして端末へ渡します。
+使い始めるには、パスフレーズの無いed25519の鍵を作ります。リポジトリの設定で環境 `release` を作り、デプロイできるものをタグのパターン `v*` に絞って、秘密鍵をそこへシークレット `DEPLOY_SIGNING_KEY` として入れます。公開鍵は `allowed_signers` の1行にして端末へ渡します。デプロイするときは、mainのコミットにタグを付けてpushします。
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C switchboard-release -f switchboard-release
 gh secret set DEPLOY_SIGNING_KEY --env release --repo <owner>/switchboard < switchboard-release
 echo "switchboard-release namespaces=\"pull-deploy\" $(cat switchboard-release.pub)" > allowed_signers
+```
+
+```bash
+git tag v1.4.0 origin/main && git push origin v1.4.0
 ```
 
 バイナリを入れ替えるとサービスを再起動するので、動いている実行は `make restart` のときと同じように止まります。
