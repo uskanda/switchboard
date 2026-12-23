@@ -461,3 +461,9 @@
 - 決定：ブラウザから見えるアドレスが `https://` のとき（`tls` を書いたとき、または `public_url` が `https://` のとき）、Web表示のcookieに `Secure` を付け、`Strict-Transport-Security` を返す。ログインの戻り先は、同じアドレスの `/auth/callback` にする
 - 決定：`inbox.auth` を書いた構成でも、HTTPSは必須にしない。HTTPのままなら、今までどおり動く。危険は `docs/SECURITY.md` のT10に書く
 - 理由：HTTPではセッションのcookieが平文で流れる（T10）。リバースプロキシの後ろに置いた構成では、Web表示が戻り先を `http://<listen>` で作るので、GitLabのログインが使えなかった。プロキシが `Host` と `Origin` を書き換える回避策は、検査の意味をプロキシの設定に預ける。検査の相手を1つの値との比較に保てば、DNS rebindingへの備え（ADR-036）は変わらない。必須にしない理由は、認証の有無を知るのは受信箱のサービスで、Web表示は起動のときに知らないためである。必須にすると、HTTPで使っている構成が更新で止まる（issue `gh:uskanda/switchboard` #155）
+
+## ADR-082 OpenSpecのschemaをリポジトリに置く（採用、2026-12-24）
+- 決定：OpenSpecの `uskn` のschemaを、開発ハーネスのユーザー層から受け取らず、`openspec/schemas/uskn/` に置く。中身は、ハーネスが最後に配った版（uskn-harnessの `bcc501a`）の写しで、名前は変えない。既存のchangeの `schema: uskn` はそのまま解決される
+- 決定：`AGENTS.md` に `Planning convention: OpenSpec` の1行を書く。ハーネスの `/spec` は、この行のあるリポジトリではリポジトリの作法に従う
+- 決定：ハーネスの用語の検査が読んだ `openspec/known-names.txt` を消す。新しいハーネスはこの検査を製品リポジトリに配らない
+- 理由：uskn-harnessを作り直し（2026-12-11〜12）、`sync`、OpenSpecのschemaのリンク、用語の検査とStopのフックを配らなくなった。ユーザー層に残ったschemaのリンクは、消えたフォルダーを指す。リポジトリにschemaを置けば、ハーネスの有無にかかわらずOpenSpecの作法が働き、ADR-021とも合う

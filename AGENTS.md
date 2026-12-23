@@ -1,4 +1,4 @@
-# CLAUDE.md — switchboard 開発ガイド
+# AGENTS.md — switchboard 開発ガイド
 
 このリポジトリは個人用ツール switchboard の実装リポジトリ。作業前に以下を読むこと。
 
@@ -26,6 +26,12 @@
 - 特定の開発ハーネスが無くても動く作りにする（ADR-021）。製品のコードと既定の設定に `uskn` を書かない
 - 利用者向けの文書は日本語と英語の2つの版を持つ（ADR-065）。英語の版は `README.md`、`docs/GUIDE.md`、`docs/SECURITY.md` である。日本語の版は `README.ja.md`、`docs/GUIDE.ja.md`、`docs/SECURITY.ja.md` である。一方の版を変えるときは、もう一方の版も同じ変更で直す。紹介ページは `site/index.html` と `site/ja/index.html` を同じ変更で直す
 - Web表示とAndroidのアプリの文言を足すときは、日本語と英語の両方を書く。Web表示では、部品のファイルの `defineMessages` に両方を書く
+
+## 計画の作法
+
+Planning convention: OpenSpec
+
+変更の計画は `openspec/changes/<名前>/` に、`uskn` のschema（`openspec/schemas/uskn/`）で書く。schemaはこのリポジトリが持ち、開発ハーネスからは受け取らない（ADR-082）。
 
 ## 用語
 
