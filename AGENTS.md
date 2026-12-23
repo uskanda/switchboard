@@ -31,7 +31,7 @@
 
 Planning convention: OpenSpec
 
-変更の計画は `openspec/changes/<名前>/` に、`uskn` のschema（`openspec/schemas/uskn/`）で書く。schemaはこのリポジトリが持ち、開発ハーネスからは受け取らない（ADR-078）。
+変更の計画は `openspec/changes/<名前>/` に、`uskn` のschema（`openspec/schemas/uskn/`）で書く。schemaはこのリポジトリが持ち、開発ハーネスからは受け取らない（ADR-082）。
 
 ## 用語
 

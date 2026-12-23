@@ -32,6 +32,9 @@ type texts struct {
 	baseNote string
 	// The done post of the base merged once it is green again (branch).
 	baseMerged string
+	// The done post of a commit pushed from outside switchboard, once its CI passed (the commit of the agent's
+	// latest done, the commit pushed).
+	adopted string
 	// The wait after the CI failed for good: the title, the lead (change request, fixes made, limit; or the change
 	// request alone when fixes are off), the headings, and the reply hint.
 	ciTitle, ciFailed, ciNoFixes, ciChecks, ciAttempts, ciAttempt, ciLog, ciReply string
@@ -58,6 +61,9 @@ type texts struct {
 	// The comment of a plan run that skipped the questions and the approval: its title and its first line; and the
 	// error when the run that implements the plan could not be started (the cause).
 	planSkippedTitle, planSkipped, planSkipFailed string
+	// The round of alignment questions of an auto cycle (ADR-080): its title and the note under the title; and the
+	// title and the first line of the skip comment of the plan run after it.
+	planAlignTitle, planAlign, planAlignedTitle, planAligned string
 
 	// The progress comment of a run: its heading, the separators of a line, and a line withheld for a secret.
 	progressTitle, toolSep, purposeSep, noTools, progressWithheld string
@@ -129,6 +135,10 @@ var english = texts{
 	planSkippedTitle:   "Implementing the plan without questions",
 	planSkipped:        "The requirements are clear, so the agent skips the questions and the approval and implements this plan now.",
 	planSkipFailed:     "The plan run found nothing to ask, but the run that implements the plan could not be started: %s",
+	planAlignTitle:     "A few points to settle before the implementation",
+	planAlign:          "The change is small, so after your answers the agent implements it without asking you to approve a plan.",
+	planAlignedTitle:   "Implementing the plan with your answers",
+	planAligned:        "Your answers settle the open points, so the agent skips the plan approval and implements this plan now.",
 	mr:                 "Merge request: %s",
 	verified:           "`%s` passed.",
 	notVerified:        "No verify_command is configured, so this change was not verified.",
@@ -147,6 +157,7 @@ var english = texts{
 	fixConflict: "The change request conflicts with the base branch, so the agent merges the base (%d/%d).",
 	fixRequeued: "Taken up from the queue (requeue %d/%d).",
 	baseMerged:  "The CI of the base branch %s passes again, so the agent merged the base into this branch. The CI runs again.",
+	adopted:     "Commits were pushed to the change request from outside switchboard (%s → %s). Their CI ended without a failure, so the inbox now merges %[2]s.",
 
 	requeueTitle: "The conflict fix went back to the queue",
 	requeued:     "%s still conflicts with the base branch after %d automatic fix run(s), so the issue went back to the end of the queue (requeue %d/%d). When its turn comes, the agent fixes the conflict again and counts the fixes from 1.",
@@ -246,6 +257,10 @@ var japanese = texts{
 	planSkippedTitle:   "質問と承認を省いて実装します",
 	planSkipped:        "要件が明確なので、質問と承認を省いて実装します。",
 	planSkipFailed:     "計画の実行は質問を省けると判断しましたが、計画を実装する実行を始められませんでした：%s",
+	planAlignTitle:     "実装の前に確かめたい点",
+	planAlign:          "小さな変更なので、返答をもらったら計画の承認を待たずに実装します。",
+	planAlignedTitle:   "返答をもとに実装します",
+	planAligned:        "返答で確かめたい点が決まったので、計画の承認を省いて実装します。",
 	mr:                 "MR：%s",
 	verified:           "`%s` が通りました。",
 	notVerified:        "verify_commandが設定されていないため、この変更は検証していません。",
@@ -264,6 +279,7 @@ var japanese = texts{
 	fixConflict: "変更要求がbaseと衝突しているので、baseとの衝突を解消します（%d/%d）。",
 	fixRequeued: "順番待ちから再開しました（入り直し%d/%d）。",
 	baseMerged:  "base（%s）のCIが緑に戻ったので、baseを取り込みました。CIをもう一度見ます。",
+	adopted:     "switchboardの外から、変更要求にコミットがpushされました（%s → %s）。そのCIが失敗なく終わったので、受信箱からは%[2]sをマージします。",
 
 	requeueTitle: "衝突の直しを順番待ちに回しました",
 	requeued:     "%sは、%d回自動で直した後もbaseと衝突しています。issueを順番待ちの最後尾に戻しました（入り直し%d/%d）。順番が来たら、直す回数を1から数え直して、もう一度衝突を直します。",

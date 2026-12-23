@@ -1,5 +1,5 @@
 # OpenSpec project config. The `uskn` schema (grilling → proposal → specs → design → tasks) lives in this
-# repository under openspec/schemas/uskn/, so the openspec CLI resolves it without any user-level setup.
+# repository under openspec/schemas/uskn/. It is a copy of schemas/uskn from the v1 branch of uskn-harness.
 schema: uskn
 
 context: |

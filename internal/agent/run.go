@@ -442,7 +442,10 @@ func (a *Agent) work(ctx context.Context, pl *plan, rec record) (o *outcome) {
 		added = extraAllow(planSettings(p.PlanPrototype, fetch, shotCmd, imageDir).Allow, extra...)
 		req.SystemPrompt, req.Settings, req.Schema = prompt.PlanSystem(lang, p.BaseBranch, word, used.Text), planSettings(p.PlanPrototype, fetch, shotCmd, imageDir, extra...), PlanSchema
 		if pl.skippable {
-			req.SystemPrompt, req.Schema = prompt.PlanSkipSystem(lang, p.BaseBranch, word, used.Text), PlanSkipSchema
+			req.SystemPrompt, req.Schema = prompt.PlanSkipSystem(lang, p.BaseBranch, word, used.Text, pl.aligned), PlanSkipSchema
+			if pl.aligned {
+				req.Schema = PlanAlignedSchema
+			}
 		}
 		if fetch {
 			req.SystemPrompt = prompt.WithWebFetch(req.SystemPrompt)
@@ -728,7 +731,7 @@ func tail(s string) string {
 // planOutcome writes back the end of a plan run: its questions or its plan, never a push. A plan run that skips the
 // questions and the approval hands the issue to the run that implements its plan instead.
 func (a *Agent) planOutcome(ctx context.Context, res *claudecode.Result, pl *plan, o *outcome, discarded, imagesOn bool) *outcome {
-	d, problem := planDeclaration(res, pl.skippable)
+	d, problem := planDeclaration(res, pl.skippable, pl.aligned)
 	word := a.Config.Plan.ApproveWord
 	switch {
 	case res.MaxTurns():
@@ -737,7 +740,7 @@ func (a *Agent) planOutcome(ctx context.Context, res *claudecode.Result, pl *pla
 		return o.fail(fmt.Sprintf(a.msg.failed, problem))
 	case problem != "":
 		return o.fail(fmt.Sprintf(a.msg.noDeclaration, problem))
-	case d.Status == "questions":
+	case d.Status == "questions", d.Status == planAlign:
 		a.dropDiagrams(pl.issue.Ref, o.Run, d, pl.qNext)
 		var up forge.Uploader
 		if imagesOn {
@@ -746,7 +749,7 @@ func (a *Agent) planOutcome(ctx context.Context, res *claudecode.Result, pl *pla
 		a.attachPlanImages(ctx, pl.issue.Ref, o.Run, d, pl.qNext, filepath.Join(a.runDir(o.Run), "plan-images"), up)
 		return o.planQuestions(d, pl.qNext, res.Fetched, res.Denials, discarded, word)
 	case d.Status == planImplement:
-		return o.planSkip(d, res.Fetched, res.Denials, discarded)
+		return o.planSkip(d, res.Fetched, res.Denials, discarded, pl.aligned)
 	}
 	return o.planText(d, res.Fetched, res.Denials, discarded, word)
 }

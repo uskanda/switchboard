@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,6 +46,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "switchboard-web: %v\n", err)
 		return 1
 	}
+	// The certificate is read here, once, before the port opens: after a renewal the service is restarted.
+	var certs *tls.Config
+	if cfg.TLS.On() {
+		pair, err := tls.LoadX509KeyPair(cfg.TLS.Cert, cfg.TLS.Key)
+		if err != nil {
+			fmt.Fprintf(stderr, "switchboard-web: tls: %v\n", err)
+			return 1
+		}
+		certs = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		fmt.Fprintf(stderr, "switchboard-web: %v\n", err)
@@ -53,7 +64,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{
-		Handler:           &server.Server{Inbox: &inboxapi.Client{Socket: cfg.Socket}, Listen: cfg.Listen, Assets: assets.FS()},
+		Handler:           &server.Server{Inbox: &inboxapi.Client{Socket: cfg.Socket}, Listen: cfg.Listen, Origin: cfg.Origin(), Assets: assets.FS()},
+		TLSConfig:         certs,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -72,8 +84,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// The client looks the socket up on each request: the inbox service may not have made it yet.
 		sock = inboxapi.DefaultSocket() + " (looked up on each request)"
 	}
-	fmt.Fprintf(stderr, "switchboard-web: serving http://%s, inbox service at %s\n", cfg.Listen, sock)
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	fmt.Fprintf(stderr, "switchboard-web: serving %s on %s, inbox service at %s\n", cfg.Origin(), cfg.Listen, sock)
+	serve := func() error { return srv.Serve(ln) }
+	if certs != nil {
+		serve = func() error { return srv.ServeTLS(ln, "", "") }
+	}
+	if err := serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(stderr, "switchboard-web: %v\n", err)
 		return 1
 	}
