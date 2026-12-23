@@ -14,7 +14,14 @@ import (
 const CookieName = "sb_session"
 
 // callbackURL is where GitLab sends the person back: the GitLab application is registered with this URL.
-func (s *Server) callbackURL() string { return "http://" + s.Listen + "/auth/callback" }
+func (s *Server) callbackURL() string { return s.origin() + "/auth/callback" }
+
+// cookie fills in what every cookie of the web inbox shares. Secure is set when browsers reach the inbox over
+// HTTPS (issue #155); over plain HTTP a browser would not send a Secure cookie back.
+func (s *Server) cookie(c http.Cookie) *http.Cookie {
+	c.HttpOnly, c.SameSite, c.Secure = true, http.SameSiteLaxMode, s.secure()
+	return &c
+}
 
 // withSession puts the cookie's session id in the request's context, for the calls to the inbox service.
 func withSession(r *http.Request) *http.Request {
@@ -57,19 +64,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		toLogin(w, r, "failed", "")
 	default:
 		if next := r.URL.Query().Get("next"); localPath(next) {
-			http.SetCookie(w, &http.Cookie{Name: nextCookie, Value: url.QueryEscape(next), Path: "/auth/", MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+			http.SetCookie(w, s.cookie(http.Cookie{Name: nextCookie, Value: url.QueryEscape(next), Path: "/auth/", MaxAge: 600}))
 		}
 		http.Redirect(w, r, out.URL, http.StatusFound)
 	}
 }
 
 // takeNext reads and clears the page to go back to after the login; "/" when there is none or it is not of this site.
-func takeNext(w http.ResponseWriter, r *http.Request) string {
+func (s *Server) takeNext(w http.ResponseWriter, r *http.Request) string {
 	c, err := r.Cookie(nextCookie)
 	if err != nil {
 		return "/"
 	}
-	http.SetCookie(w, &http.Cookie{Name: nextCookie, Value: "", Path: "/auth/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, s.cookie(http.Cookie{Name: nextCookie, Value: "", Path: "/auth/", MaxAge: -1}))
 	if next, err := url.QueryUnescape(c.Value); err == nil && localPath(next) {
 		return next
 	}
@@ -94,9 +101,8 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		toLogin(w, r, "failed", "")
 		return
 	}
-	// No Secure: the web inbox serves plain HTTP on the LAN for now (issue #155).
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: out.Session, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, takeNext(w, r), http.StatusFound)
+	http.SetCookie(w, s.cookie(http.Cookie{Name: CookieName, Value: out.Session, Path: "/"}))
+	http.Redirect(w, r, s.takeNext(w, r), http.StatusFound)
 }
 
 // logout serves POST /api/logout, from the web inbox's own page only: the session ends and its cookie is cleared.
@@ -109,6 +115,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.answer(w, nil, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, s.cookie(http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1}))
 	w.WriteHeader(http.StatusNoContent)
 }

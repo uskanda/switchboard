@@ -579,13 +579,29 @@ The web inbox is the only part that opens a listening port on a host (ADR-036). 
    sudo firewall-cmd --reload
    ```
 
+To serve HTTPS, name the certificate and its key in `web.yaml` (ADR-081). Both are absolute paths. The certificate is read once at start, so restart the web inbox service after a renewal. Open `https://192.168.0.82:8783` in the browser.
+
+   ```yaml
+   listen: 192.168.0.82:8783
+   tls:
+     cert: /etc/switchboard/web.crt
+     key: /etc/switchboard/web.key
+   ```
+
+When you open the inbox by a name, or a reverse proxy in front ends TLS, write the address the browser sees as `public_url`. The `Host` and `Origin` checks, the way back from the login, and `Secure` on the cookies follow this value. The inbox no longer answers at the `listen` address. A path and a default port (`:443`, `:80`) are not accepted. The reverse proxy must pass `Host` and `Origin` on unchanged.
+
+   ```yaml
+   listen: 127.0.0.1:8783
+   public_url: https://inbox.example.test
+   ```
+
 Check the state with `switchboard service status --inbox` and `--web`. To try it by hand, start `switchboard inbox serve`, then `switchboard-web serve`. The socket is then created at `$XDG_RUNTIME_DIR/switchboard/inbox.sock`, and `socket` in `web.yaml` sets its location.
 
 #### Logging in with GitLab
 
 With `inbox.auth` in `config.yaml`, the web inbox asks whoever opens it to log in with GitLab (ADR-059). Only members of the GitLab groups you name (including their subgroups) and the one `owner` can log in. Without it, the web inbox asks for no login, as before.
 
-1. Register an application in GitLab. As an administrator, create it under `Admin > Applications`; otherwise, under `Applications` in your user settings. Make it confidential and choose the scopes `openid`, `profile`, and `api`. Write the redirect URI from `listen` in `web.yaml`, as in `http://192.168.0.82:8783/auth/callback`
+1. Register an application in GitLab. As an administrator, create it under `Admin > Applications`; otherwise, under `Applications` in your user settings. Make it confidential and choose the scopes `openid`, `profile`, and `api`. Write the redirect URI from `listen` in `web.yaml`, as in `http://192.168.0.82:8783/auth/callback`. With `tls`, start it with `https://`; with `public_url`, write `<public_url>/auth/callback`
 2. Store the secret that GitLab shows in the Secret Service. `secret-tool` reads the secret from standard input
 
    ```bash
@@ -606,7 +622,7 @@ With `inbox.auth` in `config.yaml`, the web inbox asks whoever opens it to log i
 
 Login uses the GitLab at `forges.gitlab.base_url`. Sessions live only in the inbox service's memory, so everyone has to log in again when the inbox service restarts. A session ends after 24 hours without use, or 7 days after login. Anyone removed from the groups is locked out at the next token refresh (about every 2 hours). The header shows the logged-in username and "Log out".
 
-The web inbox listens over HTTP for now, so the session cookie travels in plain text. Someone snooping on the same LAN can act as that user. Do not use it from outside your home, or on a LAN with devices you do not trust (#155).
+With neither `tls` nor an `https://` `public_url`, the web inbox listens over HTTP and the session cookie travels in plain text. Someone snooping on the same LAN can act as that user. When you use the login, serve the inbox over HTTPS (ADR-081).
 
 In the Android app, the GitLab login page also opens inside the app.
 
@@ -755,7 +771,7 @@ The inbox service sends the notifications through FCM. Telegram notifications co
    make app-apk
    ```
 
-6. Install the APK on the phone, open it, and enter the URL of the web inbox. Use the IP address and port of `listen` in `web.yaml`, with `http://` in front (for example, `http://192.168.0.82:8783`). If you enter a host name instead, the `Host` check rejects replies and approvals. To change the URL later, tap "Address" at the top of the screen
+6. Install the APK on the phone, open it, and enter the URL of the web inbox. Use the IP address and port of `listen` in `web.yaml`, with `http://` in front (for example, `http://192.168.0.82:8783`). With `tls` or `public_url`, enter the same address you open in the browser. At any other address, the `Host` check rejects the app. To change the URL later, tap "Address" at the top of the screen
 
 The app sends notification token registrations and approvals to the web inbox with POST. Both go through the same `Origin` and `Host` checks as replies. As the `Origin`, the app sends the URL you entered.
 

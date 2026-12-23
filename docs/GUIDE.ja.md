@@ -575,13 +575,29 @@ Web表示は、端末で受信ポートを開く唯一の部品である（ADR-0
    sudo firewall-cmd --reload
    ```
 
+HTTPSで待たせるときは、`web.yaml` に証明書と鍵を書く（ADR-081）。どちらも絶対パスで書く。証明書は起動のときに1回読むので、更新したらWeb表示のサービスを再起動する。ブラウザでは `https://192.168.0.82:8783` を開く。
+
+   ```yaml
+   listen: 192.168.0.82:8783
+   tls:
+     cert: /etc/switchboard/web.crt
+     key: /etc/switchboard/web.key
+   ```
+
+名前で開くとき、または手前のリバースプロキシがTLSを終えるときは、ブラウザから見えるアドレスを `public_url` に書く。`Host` と `Origin` の検査、ログインの戻り先、cookieの `Secure` は、この値に従う。`listen` のアドレスでは開けなくなる。パスと既定のポート（`:443`、`:80`）は書けない。リバースプロキシは、`Host` と `Origin` を書き換えずに渡す。
+
+   ```yaml
+   listen: 127.0.0.1:8783
+   public_url: https://inbox.example.test
+   ```
+
 状態は `switchboard service status --inbox` と `--web` で見る。手で試すときは、`switchboard inbox serve` を動かしてから `switchboard-web serve` を動かす。このときソケットは `$XDG_RUNTIME_DIR/switchboard/inbox.sock` にでき、`web.yaml` の `socket` で場所を指定できる。
 
 #### GitLabでログインさせる
 
 `config.yaml` に `inbox.auth` を書くと、Web表示を開いた人にGitLabのログインを求める（ADR-059）。ログインできるのは、指定したGitLabのグループ（その下位のグループを含む）に属する人と、`owner` の1人だけである。書かなければ、今までどおりログインは求めない。
 
-1. GitLabで、アプリケーションを登録する。管理者なら `Admin > Applications`、そうでなければ利用者の設定の `Applications` で作る。confidentialにし、スコープは `openid`、`profile`、`api` を選ぶ。戻り先のURLは、`web.yaml` の `listen` を使って `http://192.168.0.82:8783/auth/callback` のように書く
+1. GitLabで、アプリケーションを登録する。管理者なら `Admin > Applications`、そうでなければ利用者の設定の `Applications` で作る。confidentialにし、スコープは `openid`、`profile`、`api` を選ぶ。戻り先のURLは、`web.yaml` の `listen` を使って `http://192.168.0.82:8783/auth/callback` のように書く。`tls` を書いたときは `https://` で始め、`public_url` を書いたときは `<public_url>/auth/callback` にする
 2. 表示されたsecretを、Secret Serviceに置く。secretは標準入力から読む
 
    ```bash
@@ -602,7 +618,7 @@ Web表示は、端末で受信ポートを開く唯一の部品である（ADR-0
 
 ログインに使うのは、`forges.gitlab.base_url` のGitLabである。セッションは受信箱のサービスのメモリーにだけあり、受信箱のサービスを再起動すると、全員がログインし直す。セッションは、24時間使わないか、ログインから7日たつと終わる。グループから外された人は、トークンの更新（約2時間ごと）のときに締め出される。ヘッダには、ログインしたユーザー名とログアウトが出る。
 
-Web表示は当面HTTPで待つので、セッションのcookieは平文で流れる。同じLANで盗み見た人は、その利用者として操作できる。家の外から使うときと、信頼できない機器があるLANでは使わない（#155）。
+`tls` も `https://` の `public_url` も書かないとき、Web表示はHTTPで待ち、セッションのcookieは平文で流れる。同じLANで盗み見た人は、その利用者として操作できる。ログインを使うときは、HTTPSで待たせる（ADR-081）。
 
 Androidのアプリでは、GitLabのログインの画面もアプリの中に開く。
 
@@ -751,7 +767,7 @@ projects:
    make app-apk
    ```
 
-6. APKをスマホに入れて開き、Web表示のURLを入力する。`web.yaml` の `listen` と同じIPアドレスとポートを、`http://` を付けて入力する（例：`http://192.168.0.82:8783`）。ホスト名で入力すると、`Host` の検査で返答と承認が拒まれる。URLは、画面の上の「接続先」から変えられる
+6. APKをスマホに入れて開き、Web表示のURLを入力する。`web.yaml` の `listen` と同じIPアドレスとポートを、`http://` を付けて入力する（例：`http://192.168.0.82:8783`）。`tls` か `public_url` を書いたときは、ブラウザで開くのと同じアドレスを入力する。それ以外のアドレスで入力すると、`Host` の検査で拒まれる。URLは、画面の上の「接続先」から変えられる
 
 アプリは、受信箱のWeb表示に、通知のトークンの登録と承認をPOSTで送る。どちらも、返答と同じ `Origin` と `Host` の検査を通る。アプリは、入力したURLを `Origin` として付ける。
 
