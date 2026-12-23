@@ -139,11 +139,17 @@ You can have the agent ask its questions in issue comments before it implements 
 - `agent:plan`: starts with a plan
 - `agent:go`: implements right away
 
-For `agent:ready` with `plan_first: auto`, the first plan run decides whether to skip the plan stage. It skips only when the issue and the trusted comments settle every design decision and nothing is left to ask. When in doubt, it asks. If it skips, it comments the plan with this first line:
+For `agent:ready` with `plan_first: auto`, the first plan run reads the issue and the code and decides how much of the plan stage the issue needs (ADR-080). It takes the first of these that fits:
+
+- **Implement at once**: the change is small (one clear purpose, a few files) and cannot be misread. Either nothing is left to decide, or the only open points are checks, whose recommended answer follows from the issue, the code, or the existing conventions. The answers of those checks go into the plan under "Assumptions".
+- **Align first**: the change is small, but up to 3 points need your answer, and none of them decides the scope or the direction. The run posts them as questions under the title "A few points to settle before the implementation". After you answer, the next plan run implements without asking you to approve a plan. If your answers widen the scope or open new decisions, it goes back to the full plan stage instead.
+- **Full plan stage**: anything else, such as a large change or a question about the scope or the direction. The run asks its questions and waits for plan approval, as with `agent:plan`.
+
+When unsure whether a point is a check, the run asks. When it skips the approval, it comments the plan with this first line:
 
 > The requirements are clear, so the agent skips the questions and the approval and implements this plan now.
 
-Without waiting, it then moves on to the implementation run under the same start, and that run implements the plan in the comment. The comment keeps a record on the issue of what the agent set out to build. Replies after a skip go to implementation runs, as in a cycle started with `agent:go`. Only the first plan run of a cycle can skip. An issue that has asked a question once waits for plan approval as before.
+After an alignment round, the first line is "Your answers settle the open points, so the agent skips the plan approval and implements this plan now." Without waiting, it then moves on to the implementation run under the same start, and that run implements the plan in the comment. The comment keeps a record on the issue of what the agent set out to build. Replies after a skip go to implementation runs, as in a cycle started with `agent:go`. Once a cycle has asked a full round of questions, it waits for plan approval as before.
 
 A run in the plan stage changes no files. It may use only the read tools and `git status`, `git diff`, and `git log`. If the worktree has changes after the run ends, the agent discards them. The run neither pushes nor opens a PR. It asks about all the open decisions in one comment, each with a recommended answer. Once nothing is left to decide, it comments the plan. Both end in `agent:waiting`, with the wait reasons `plan-questions` and `plan`.
 
@@ -368,6 +374,35 @@ Run `switchboard service install` again in these cases:
 
 switchboard has not checked whether a service may run with subscription authentication (`claude.auth: subscription`). Read Claude's terms of use and decide for yourself.
 
+### Automatic deploys from GitHub releases
+
+Each tag starting with `v` (such as `v1.4.0`) that you push on a commit of main is published as a GitHub release by `.github/workflows/release.yml`, for hosts that install new builds on their own. A merge to main alone deploys nothing. Before building, the workflow checks that the tagged commit is on main and runs the same checks as ci. The host checks for a newer release on a timer and installs it. Nothing on GitHub connects to the host, and no CI runner runs there.
+
+A release has four files:
+
+| File | Contents |
+|---|---|
+| `VERSION` | One line: `<serial> <commit sha> <tag>`. The serial only grows; the tag is the one you pushed |
+| `switchboard-darwin-arm64.tar.gz` | `bin/switchboard` and `bin/switchboard-web`, built on macOS arm64 |
+| `SHA256SUMS` | SHA-256 of `VERSION` and the tarball |
+| `SHA256SUMS.sig` | `ssh-keygen -Y sign` of `SHA256SUMS` with the namespace `pull-deploy` |
+
+A host verifies the signature with `ssh-keygen -Y verify` and the checksums with `shasum -a 256 -c`, so it needs no extra tools. The tarball also has a build provenance attestation that `gh attestation verify` can check.
+
+To turn it on, make an ed25519 key with no passphrase, create the environment `release` in the repository settings with deployments limited to the tag pattern `v*`, and store the private key there as the secret `DEPLOY_SIGNING_KEY`. Give the public key to the hosts as an `allowed_signers` line. To deploy, tag a commit of main and push the tag.
+
+```bash
+ssh-keygen -t ed25519 -N '' -C switchboard-release -f switchboard-release
+gh secret set DEPLOY_SIGNING_KEY --env release --repo <owner>/switchboard < switchboard-release
+echo "switchboard-release namespaces=\"pull-deploy\" $(cat switchboard-release.pub)" > allowed_signers
+```
+
+```bash
+git tag v1.4.0 origin/main && git push origin v1.4.0
+```
+
+Replacing the binaries restarts the services, so runs in progress stop the same way as with `make restart`.
+
 ### Running on several hosts
 
 The `host` of each project assigns it to a host. Even if a config mistake puts two hosts in charge of the same project, the two never run the same issue. When it takes up an issue, the agent posts a claim comment such as "Started on host ubuntu-a." and then reads the issue again. Only the host whose claim comment came first runs the issue; the others delete their own comments and back off. Both hosts must run this version of switchboard.
@@ -544,7 +579,7 @@ The web inbox is the only part that opens a listening port on a host (ADR-036). 
    sudo firewall-cmd --reload
    ```
 
-To serve HTTPS, name the certificate and its key in `web.yaml` (ADR-078). Both are absolute paths. The certificate is read once at start, so restart the web inbox service after a renewal. Open `https://192.168.0.82:8783` in the browser.
+To serve HTTPS, name the certificate and its key in `web.yaml` (ADR-081). Both are absolute paths. The certificate is read once at start, so restart the web inbox service after a renewal. Open `https://192.168.0.82:8783` in the browser.
 
    ```yaml
    listen: 192.168.0.82:8783
@@ -587,7 +622,7 @@ With `inbox.auth` in `config.yaml`, the web inbox asks whoever opens it to log i
 
 Login uses the GitLab at `forges.gitlab.base_url`. Sessions live only in the inbox service's memory, so everyone has to log in again when the inbox service restarts. A session ends after 24 hours without use, or 7 days after login. Anyone removed from the groups is locked out at the next token refresh (about every 2 hours). The header shows the logged-in username and "Log out".
 
-With neither `tls` nor an `https://` `public_url`, the web inbox listens over HTTP and the session cookie travels in plain text. Someone snooping on the same LAN can act as that user. When you use the login, serve the inbox over HTTPS (ADR-078).
+With neither `tls` nor an `https://` `public_url`, the web inbox listens over HTTP and the session cookie travels in plain text. Someone snooping on the same LAN can act as that user. When you use the login, serve the inbox over HTTPS (ADR-081).
 
 In the Android app, the GitLab login page also opens inside the app.
 
@@ -769,10 +804,11 @@ A conflict with the base comes back each time another PR is merged and the base 
 
 If every check that failed on the PR also fails, under the same name, at the head of the base branch, the agent treats the base as red. It then starts no fix run and counts nothing. The issue stays `agent:done` and gets one comment saying that it waits until the CI of the base passes again. While the base is red, conflicts with it are not fixed either. Once the CI of the base passes, the agent merges the base into the PR's branch without starting claude, pushes, and watches the CI again. If that merge conflicts, it starts a conflict fix run, which counts as a fix.
 
+When someone pushes other commits to the PR's branch from outside switchboard, for example a merge of the base made by hand, the agent watches the CI of the new head instead. Once that CI ends without a failure, the agent posts a done that names the new head and the commit before it, so that the inbox merges the new head. If that CI fails, or the PR conflicts with the base before then, the agent stops watching without writing anything and starts no fix run (ADR-078).
+
 In these cases, the agent stops watching without writing anything:
 
 - The PR is closed or merged
-- Someone pushes other commits to the same branch
 - No CI appears within 10 minutes of the push
 - The CI has not finished 6 hours after the push
 - The token cannot read the CI

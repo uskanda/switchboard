@@ -1,0 +1,128 @@
+name: release
+
+# Publishes each version tag (v*) on main as a GitHub release that a host can pull and install on its own
+# (docs/GUIDE.md: Automatic deploys). Nothing reaches into the host: the host checks for a newer release on a timer,
+# verifies it and swaps it in.
+#
+# A release carries four assets:
+#   VERSION                       one line: "<serial> <commit sha> <tag>"; the serial only grows, the tag is the pushed tag
+#   switchboard-darwin-arm64.tar.gz  the files to install, at the paths they take under the install prefix (bin/...)
+#   SHA256SUMS                    shasum -a 256 of the two files above
+#   SHA256SUMS.sig                ssh-keygen -Y sign of SHA256SUMS, namespace "pull-deploy"
+# The tarball also gets a build provenance attestation (gh attestation verify) for anyone who wants to audit it.
+#
+# Signing needs the repository secret DEPLOY_SIGNING_KEY (an ed25519 private key in OpenSSH format) in the environment
+# "release", whose deployment rule should allow the tag pattern v* only, so no branch's workflow can sign.
+#
+# Only a pushed tag deploys; a merge to main alone does not. The tagged commit must be on main and pass the same checks
+# as ci before anything is built.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  ASSET: switchboard-darwin-arm64.tar.gz
+
+jobs:
+  on-main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag points at a commit on main
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::a deploy tag may only use letters, digits, '.', '_' and '-'"; exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::$GITHUB_REF_NAME is not on main"; exit 1
+          fi
+
+  verify:
+    needs: on-main
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: verify
+    runs-on: macos-15
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/ui/pnpm-lock.yaml
+      - name: make build
+        run: make build
+      - name: Package
+        run: |
+          mkdir -p stage/bin
+          install -m 0755 bin/switchboard bin/switchboard-web stage/bin/
+          ./stage/bin/switchboard help >/dev/null
+          # Only the two files, with no directory entry and no AppleDouble files: the host refuses anything else.
+          COPYFILE_DISABLE=1 tar -C stage -czf "$ASSET" bin/switchboard bin/switchboard-web
+          tar -tzf "$ASSET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ${{ env.ASSET }}
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - name: Version and checksums
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          echo "${{ github.run_number }} $SHA $GITHUB_REF_NAME" > VERSION
+          sha256sum VERSION "$ASSET" > SHA256SUMS
+          cat VERSION SHA256SUMS
+      - name: Sign
+        env:
+          DEPLOY_SIGNING_KEY: ${{ secrets.DEPLOY_SIGNING_KEY }}
+        run: |
+          if [ -z "$DEPLOY_SIGNING_KEY" ]; then echo "::error::DEPLOY_SIGNING_KEY is not set in the release environment"; exit 1; fi
+          umask 077
+          key="$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_SIGNING_KEY" > "$key"
+          ssh-keygen -Y sign -f "$key" -n pull-deploy SHA256SUMS
+          rm -f "$key"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.ASSET }}
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+            VERSION SHA256SUMS SHA256SUMS.sig "$ASSET"

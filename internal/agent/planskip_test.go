@@ -67,7 +67,7 @@ func TestAutoReadyWithAClearIssueSkipsToTheImplementation(t *testing.T) {
 	if !strings.Contains(x.file("argv-1"), `"implement"`) {
 		t.Error("the first plan run of an auto cycle was not offered the implement status")
 	}
-	if sys := x.file("system-1.md"); !strings.Contains(sys, `status "implement"`) || !strings.Contains(sys, "When in doubt") {
+	if sys := x.file("system-1.md"); !strings.Contains(sys, `status "implement"`) || !strings.Contains(sys, "When unsure") {
 		t.Errorf("the first plan run's system prompt lacks the rules of the skip:\n%s", sys)
 	}
 	sys := x.file("system-2.md")

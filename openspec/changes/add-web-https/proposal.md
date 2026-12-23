@@ -17,5 +17,5 @@
 
 - `web/internal/webconfig`、`web/internal/server`、`web/cmd/switchboard-web`
 - 仕様：`web`（待ち受けのアドレス、返答）、`web-auth`（戻り先、cookie）
-- 文書：`docs/GUIDE.md`、`docs/GUIDE.ja.md`、`docs/SECURITY.md`、`docs/SECURITY.ja.md`、`docs/DECISIONS.md`（ADR-078）
+- 文書：`docs/GUIDE.md`、`docs/GUIDE.ja.md`、`docs/SECURITY.md`、`docs/SECURITY.ja.md`、`docs/DECISIONS.md`（ADR-081）
 - 核（`switchboard`）、受信箱のAPI、フロントエンド、Androidのアプリのコードは変えない

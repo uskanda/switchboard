@@ -12,7 +12,7 @@
 
 ## 3. 文書
 
-- [x] 3.1 `docs/DECISIONS.md` にADR-078を足す
+- [x] 3.1 `docs/DECISIONS.md` にADR-081を足す
 - [x] 3.2 `docs/GUIDE.md` と `docs/GUIDE.ja.md`、`docs/SECURITY.md` と `docs/SECURITY.ja.md` を直す
 
 ## 4. 通しの確認

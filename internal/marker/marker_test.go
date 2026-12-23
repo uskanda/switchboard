@@ -164,3 +164,15 @@ func TestBaseNoteMarker(t *testing.T) {
 		t.Fatalf("Parse = %+v, %v", done, ok)
 	}
 }
+
+func TestAlignRoundTrips(t *testing.T) {
+	m := Marker{State: Waiting, Reason: PlanQuestions, Q: 3, Align: true}
+	got, ok := Parse("body\n" + m.Format())
+	if !ok || !got.Align || got.Q != 3 || !strings.Contains(m.Format(), " align=1") {
+		t.Fatalf("got %+v from %s", got, m.Format())
+	}
+	m.Align = false
+	if strings.Contains(m.Format(), "align") {
+		t.Fatalf("a marker without align writes it: %s", m.Format())
+	}
+}
