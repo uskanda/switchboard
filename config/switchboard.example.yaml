@@ -55,7 +55,7 @@ inbox:
   #     project_id: YOUR_FIREBASE_PROJECT
   #     credentials_ref: switchboard/fcm # Secret Service name of the Firebase service account key (JSON)
 # With inbox.auth, the web inbox asks for a GitLab login, and several people can share it (docs/GUIDE.md); the
-# agents then need bots of their own, outside trusted_authors. Under inbox:
+# agents then need bots of their own, outside trusted_authors, unless only owner is named and no groups. Under inbox:
 #   auth:
 #     client_id: YOUR_GITLAB_APPLICATION_ID     # a confidential application: openid profile api, http://<listen>/auth/callback
 #     client_secret_ref: switchboard/gitlab-oidc # Secret Service name of the application's secret

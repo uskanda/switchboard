@@ -640,7 +640,7 @@ With `inbox.auth`, several people can share one inbox (ADR-061). Replies, approv
 
 Before setting it up, do the following.
 
-1. Make the agent's identity a bot. Create a bot account or a Project Access Token, and write it in `forges.gitlab.agent_identity` and `token_ref` (or in the per-project override). Putting the agent's identity in `trusted_authors` is a config error
+1. Make the agent's identity a bot. Create a bot account or a Project Access Token, and write it in `forges.gitlab.agent_identity` and `token_ref` (or in the per-project override). Putting the agent's identity in `trusted_authors` is a config error. If you use the inbox alone and name only `owner`, with no groups, the agent can keep using your account (ADR-084)
 2. Make the GitLab inbox token (`forges.gitlab.inbox_token_ref`) one with the `read_api` scope. With login configured, switchboard uses this token only for reads. If it keeps the `api` scope, `switchboard doctor` warns
 3. Put the people whose replies should count as instructions in `trusted_authors.gitlab`. Include the `owner`
 4. Check with `switchboard doctor` that there are no warnings
