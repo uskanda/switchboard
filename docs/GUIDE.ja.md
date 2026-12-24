@@ -636,7 +636,7 @@ Androidのアプリでは、GitLabのログインの画面もアプリの中に�
 
 設置の前に、次のことを済ませる。
 
-1. エージェントの身元をbotにする。botのアカウントかProject Access Tokenを作り、`forges.gitlab.agent_identity` と `token_ref`（またはプロジェクトごとの上書き）に書く。エージェントの身元が `trusted_authors` にあると、設定の誤りになる
+1. エージェントの身元をbotにする。botのアカウントかProject Access Tokenを作り、`forges.gitlab.agent_identity` と `token_ref`（またはプロジェクトごとの上書き）に書く。エージェントの身元が `trusted_authors` にあると、設定の誤りになる。1人で使い、グループを書かずに `owner` だけを書くときは、同じアカウントのままでよい（ADR-084）
 2. GitLabの受信箱のトークン（`forges.gitlab.inbox_token_ref`）を、`read_api` のスコープのものにする。認証を設定すると、このトークンは読み取りにしか使わない。`api` のスコープのままだと、`switchboard doctor` が警告を出す
 3. 返答を指示として扱わせたい人を、`trusted_authors.gitlab` に書く。`owner` も入れる
 4. `switchboard doctor` で、警告が無いことを確かめる
