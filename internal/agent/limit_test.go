@@ -327,6 +327,20 @@ func TestWithTheLoginOnAStartLabelOfTheAgentAccountStartsNothing(t *testing.T) {
 	}
 }
 
+func TestWithTheLoginOfTheOwnerAloneAStartLabelOfTheSharedAccountStartsARun(t *testing.T) {
+	// Only the owner can log in, so the agent may share the owner's account, and ADR-056 holds as without a login (ADR-084).
+	x := newH(t, "", func(c *config.Config) {
+		c.TrustedAuthors.GitHub = []string{"master", "agent"}
+		c.Inbox.Auth = &config.InboxAuth{ClientID: "cid", ClientSecretRef: "s", Owner: "master"}
+	})
+	x.f.AddLabel(x.ref, "agent:ready", x.bot)
+	x.poll()
+	x.settle()
+	if x.starts() != 1 {
+		t.Fatalf("starts = %d, want 1 with the owner alone", x.starts())
+	}
+}
+
 func TestStartLabelOfAnUntrustedAgentAccountStartsNothing(t *testing.T) {
 	x := newH(t, "", nil)
 	x.f.AddLabel(x.ref, "agent:ready", x.bot)

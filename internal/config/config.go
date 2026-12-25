@@ -270,6 +270,11 @@ type InboxAuth struct {
 	Owner           string   `yaml:"owner"`
 }
 
+// OwnerOnly reports whether Owner is the only one who may log in: no group is named (ADR-084).
+func (a *InboxAuth) OwnerOnly() bool {
+	return len(a.MemberGroups) == 0 && len(a.AdminGroups) == 0 && strings.TrimSpace(a.Owner) != ""
+}
+
 // ProjectAddEnabled reports whether projects may be added through the inbox service.
 func (i Inbox) ProjectAddEnabled() bool { return i.ProjectRoot != "" }
 
@@ -736,7 +741,9 @@ func (c *Config) validate() error {
 		if len(a.MemberGroups) == 0 && len(a.AdminGroups) == 0 && strings.TrimSpace(a.Owner) == "" {
 			errs = append(errs, errors.New("inbox.auth needs member_groups, admin_groups or owner: nobody could log in"))
 		}
-		errs = append(errs, c.checkBotAgents()...)
+		if !a.OwnerOnly() {
+			errs = append(errs, c.checkBotAgents()...)
+		}
 	}
 	errs = append(errs, c.validateRelay()...)
 	errs = append(errs, c.validateNotify()...)
@@ -790,14 +797,15 @@ func (c *Config) SecretRefs() []string {
 	return refs
 }
 
-// checkBotAgents refuses, with inbox.auth set, an agent that posts as someone in trusted_authors: with several
-// people on the inbox, a person's reply and the agent's post must be told apart on the forge (issue #146).
+// checkBotAgents refuses, with inbox.auth open to a group, an agent that posts as someone in trusted_authors: with
+// several people on the inbox, a person's reply and the agent's post must be told apart on the forge (issue #146).
+// An inbox only its owner can log in to is one person's, as without a login, and is not checked (ADR-084).
 func (c *Config) checkBotAgents() []error {
 	var errs []error
 	trusted := map[string][]string{"gh": c.TrustedAuthors.GitHub, "gl": c.TrustedAuthors.GitLab}
 	check := func(key, kind, login string) {
 		if login != "" && slices.Contains(trusted[kind], login) {
-			errs = append(errs, fmt.Errorf("%s %s is in trusted_authors: with inbox.auth, the agent needs a bot of its own (a bot account or a project access token)", key, login))
+			errs = append(errs, fmt.Errorf("%s %s is in trusted_authors: with inbox.auth open to groups, the agent needs a bot of its own (a bot account or a project access token)", key, login))
 		}
 	}
 	if c.Uses("gh") {

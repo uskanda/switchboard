@@ -92,3 +92,28 @@ func TestWithoutInboxAuthTheAgentMayBeTrusted(t *testing.T) {
 		t.Fatalf("without inbox.auth: %v", err)
 	}
 }
+
+// ownerOnly is inboxAuth without groups: only alice can log in.
+func ownerOnly() string {
+	return strings.Replace(inboxAuth, "    member_groups: [team]\n    admin_groups: [team/leads]\n", "", 1)
+}
+
+func TestInboxAuthOfTheOwnerAloneAllowsATrustedAgent(t *testing.T) {
+	// One person uses the inbox: there is nobody to tell the owner's posts apart from (ADR-084).
+	c, err := Load(write(t, withGitLab(valid, "gl:team/app")+ownerOnly()))
+	if err != nil {
+		t.Fatalf("owner only: %v", err)
+	}
+	if !c.Inbox.Auth.OwnerOnly() {
+		t.Error("OwnerOnly() = false without groups")
+	}
+}
+
+func TestInboxAuthWithAnyGroupIsNotOwnerOnly(t *testing.T) {
+	for _, group := range []string{"    member_groups: [team]\n", "    admin_groups: [team/leads]\n"} {
+		body := withGitLab(valid, "gl:team/app") + ownerOnly() + group
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "trusted_authors") {
+			t.Errorf("%q: err = %v, want the agent refused as a trusted author", strings.TrimSpace(group), err)
+		}
+	}
+}
