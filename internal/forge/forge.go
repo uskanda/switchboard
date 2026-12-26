@@ -84,8 +84,8 @@ type Repos interface {
 	LabelNames(ctx context.Context, owner, repo string) ([]string, error)
 }
 
-// Issues opens issues. It is kept apart from Forge: the agent never opens one, and the inbox service calls it with
-// the inbox token, so the issue is the person's own (ADR-040).
+// Issues opens issues. It is kept apart from Forge: the inbox service calls it with the inbox token, so the issue is
+// the person's own (ADR-040), and the agent only for the issue of a scheduled check that failed (ADR-085).
 type Issues interface {
 	// CreateIssue opens an issue in owner/repo carrying labels and returns it; ErrNotFound when the token cannot see
 	// the repository.

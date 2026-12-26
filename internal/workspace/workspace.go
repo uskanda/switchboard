@@ -33,14 +33,16 @@ func (s *Space) lockClone() func() {
 	return mu.Unlock
 }
 
-// Space is the worktree of one issue.
+// Space is the worktree of one issue, or of one scheduled check.
 type Space struct {
 	Repo   string // the local clone of the project
 	Root   string // the directory under which this project's worktrees live
 	Base   string // the base branch
 	Number int    // the issue number
 	Branch string // the issue branch; switchboard/issue-<n> when empty
-	Env    []string
+	// Check, when set, names the scheduled check the worktree is for; Number and Branch are then unused.
+	Check string
+	Env   []string
 	// Token, when set, is offered to git push through GIT_ASKPASS for https remotes. It never reaches claude.
 	Token string
 	// TokenUser is the user name offered with Token: x-access-token (GitHub) when empty, oauth2 for GitLab.
@@ -48,7 +50,12 @@ type Space struct {
 }
 
 // Dir is the worktree path.
-func (s *Space) Dir() string { return filepath.Join(s.Root, fmt.Sprintf("issue-%d", s.Number)) }
+func (s *Space) Dir() string {
+	if s.Check != "" {
+		return filepath.Join(s.Root, "check-"+s.Check)
+	}
+	return filepath.Join(s.Root, fmt.Sprintf("issue-%d", s.Number))
+}
 
 // IssueBranch is the branch the run works on.
 func (s *Space) IssueBranch() string { return s.branch() }

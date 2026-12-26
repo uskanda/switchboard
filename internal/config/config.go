@@ -88,6 +88,8 @@ type Labels struct {
 	Running string `yaml:"running"`
 	Waiting string `yaml:"waiting"`
 	Done    string `yaml:"done"`
+	// Check is the label of the issues the scheduled checks open. It is no state label: it stays while the state changes.
+	Check string `yaml:"check"`
 }
 
 // Comments controls the comments the agent posts.
@@ -298,7 +300,9 @@ type Project struct {
 	// SetupCommand is a shell command the agent runs in the worktree before every run starts claude, outside the run's
 	// sandbox and with the verify command's environment: it fetches what the sandbox cannot (dependencies). Claude is
 	// not allowed to run it (ADR-070).
-	SetupCommand        string   `yaml:"setup_command"`
+	SetupCommand string `yaml:"setup_command"`
+	// Checks are commands the agent runs on the base branch on a schedule. A failure opens or updates an issue (ADR-085).
+	Checks              []Check  `yaml:"checks"`
 	IncludeUntrusted    bool     `yaml:"include_untrusted"`
 	ProtectedPathsExtra []string `yaml:"protected_paths_extra"`
 	// PlanFirst is how the ready label starts: always with a plan that waits for approval before any change is made,
@@ -556,6 +560,7 @@ func (c *Config) applyDefaults(approveWritten bool) {
 	set(&c.Labels.Running, "agent:running")
 	set(&c.Labels.Waiting, "agent:waiting")
 	set(&c.Labels.Done, "agent:done")
+	set(&c.Labels.Check, "agent:check")
 	set(&c.Comments.Language, "en")
 	if !approveWritten {
 		c.Plan.ApproveWord = "/ok"
@@ -695,6 +700,9 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("%s must be one of %s, got %q", key, strings.Join(claudecode.Efforts, ", "), e))
 		}
 	}
+	if n := c.Labels; slices.Contains([]string{n.Ready, n.Plan, n.Go, n.Running, n.Waiting, n.Done}, n.Check) {
+		errs = append(errs, fmt.Errorf("labels.check must differ from the state labels, got %q", n.Check))
+	}
 	if len(c.Projects) == 0 {
 		errs = append(errs, errors.New("projects needs at least one project"))
 	}
@@ -714,6 +722,7 @@ func (c *Config) validate() error {
 		if p.MaxParallel != nil && *p.MaxParallel < 1 {
 			errs = append(errs, fmt.Errorf("%s.max_parallel must be at least 1, got %d", key, *p.MaxParallel))
 		}
+		errs = append(errs, checkChecks(key, p.Checks)...)
 		if _, err := iconKind(p.Icon); err != nil {
 			errs = append(errs, fmt.Errorf("%s.icon %w, got %q", key, err, p.Icon))
 		}

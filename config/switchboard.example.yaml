@@ -33,6 +33,7 @@ labels:
   running: "agent:running"
   waiting: "agent:waiting"
   done: "agent:done"
+  check: "agent:check"                # marks the issues of the scheduled checks; not a state
 
 comments:
   language: en                        # en | ja
@@ -89,6 +90,10 @@ projects:
     base_branch: main
     verify_command: ""                # empty: no verification, and the pull request says so
     # setup_command: pnpm install --frozen-lockfile   # run in the worktree before every run starts claude, outside the sandbox: fetch dependencies here, into ignored paths only
+    # checks:                          # commands run on base_branch on a schedule, outside the sandbox; a failure opens one issue per check (docs/GUIDE.md)
+    #   - name: vuln                    # lowercase letters, digits and hyphens
+    #     schedule: "0 3 * * 1"         # cron, five fields, on this host's clock
+    #     commands: ["pnpm audit --prod"] # run in order after setup_command, until one fails
     include_untrusted: false          # true is refused for public repositories
     protected_paths_extra: []
     plan_first: never                 # how agent:ready starts: always (with a plan, as agent:plan), auto (with a plan unless the issue is clear), never (true and false still read as always and never)

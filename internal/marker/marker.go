@@ -10,6 +10,8 @@
 // the limit also names that run (run=), which marks the issue to resume. A change request that kept conflicting past
 // the fix limit is put back in the queue with a queued comment of reason conflict that names a run (run=); the claim of
 // the fix run taken up from it carries requeue=<its round>, from which the fix runs are counted again (ADR-077).
+// The body of the issue a scheduled check opened, and each comment on how the check went since, carry state=check
+// check=<name> reason=<failed|passed>, and digest=<what failed> when it failed (ADR-085).
 // Unknown keys are ignored, so that a newer version's marker still parses.
 package marker
 
@@ -47,6 +49,10 @@ type Marker struct {
 	Until time.Time
 	// Requeue, on the claim of a fix run taken up from the queue after the conflict fixes ran out: its round, from 1.
 	Requeue int
+	// Check, on an issue a scheduled check opened and its comments: the name of the check.
+	Check string
+	// Digest, on a failed check: a hash of what failed, to tell whether the next failure is the same.
+	Digest string
 }
 
 // The modes a claim names, and the reasons of the waits in the plan stage.
@@ -76,6 +82,9 @@ const (
 	// Base is what the note of an issue waiting for its red base branch names, and what the done post of the merge
 	// of that base, once green again, fixed (ADR-075).
 	Base = "base"
+	// How a scheduled check went.
+	CheckFailed = "failed"
+	CheckPassed = "passed"
 )
 
 // The states a marker names.
@@ -90,12 +99,15 @@ const (
 	// Note marks a comment that tells why an issue stays as it is, such as waiting for its red base (reason base);
 	// it changes no state.
 	Note = "note"
+	// Checked marks what a scheduled check wrote: the body of its issue, or a comment there. It changes no state, and
+	// the text holds output of commands: a run takes it as data.
+	Checked = "check"
 )
 
 // Transient reports whether m marks a post that says nothing about why an issue waits or how a run ended: the claim
-// of a run, its progress comment, the queued comment, the comment that attaches a run's images, or a note.
+// of a run, its progress comment, the queued comment, the comment that attaches a run's images, a note, or the result of a scheduled check.
 func (m *Marker) Transient() bool {
-	return m.State == Running || m.State == Progress || m.State == Queued || m.State == Attachment || m.State == Note
+	return m.State == Running || m.State == Progress || m.State == Queued || m.State == Attachment || m.State == Note || m.State == Checked
 }
 
 // clean keeps a value on one token: spaces become underscores and the comment terminator cannot appear.
@@ -143,6 +155,8 @@ func (m Marker) Format() string {
 	if m.Requeue != 0 {
 		fmt.Fprintf(&b, " requeue=%d", m.Requeue)
 	}
+	add("check", m.Check)
+	add("digest", m.Digest)
 	b.WriteString(" -->")
 	return b.String()
 }
@@ -195,10 +209,26 @@ func Parse(body string) (*Marker, bool) {
 			m.Until, _ = time.Parse(time.RFC3339, v)
 		case "requeue":
 			m.Requeue, _ = strconv.Atoi(v)
+		case "check":
+			m.Check = v
+		case "digest":
+			m.Digest = v
 		}
 	}
 	if m.V < 1 {
 		return nil, false
 	}
 	return m, true
+}
+
+// CheckOf returns the marker of the scheduled check that wrote body, the text of an issue or a comment: the last line that is one.
+// Text added below the marker does not hide it, so that the output above it stays data.
+func CheckOf(body string) (*Marker, bool) {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if m, ok := Parse(lines[i]); ok && m.State == Checked && m.Check != "" {
+			return m, true
+		}
+	}
+	return nil, false
 }

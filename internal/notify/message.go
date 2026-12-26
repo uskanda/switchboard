@@ -20,6 +20,27 @@ type Done struct {
 	IssueURL  string
 }
 
+// Check is what the notification of a scheduled check says: it failed, failed in another way, or passes again.
+type Check struct {
+	Project, Name string
+	Passed        bool
+	IssueURL      string
+}
+
+// Text renders the notification in lang ("ja" or "en").
+func (c Check) Text(lang string) string {
+	head := "❌ Check failed: "
+	switch {
+	case lang == "ja" && c.Passed:
+		head = "✅ 検査が成功に戻りました："
+	case lang == "ja":
+		head = "❌ 検査が失敗しました："
+	case c.Passed:
+		head = "✅ Check passes again: "
+	}
+	return join([]string{head + c.Name, c.Project, c.IssueURL})
+}
+
 // questionRunes caps the question excerpt so a notification stays short.
 const questionRunes = 300
 

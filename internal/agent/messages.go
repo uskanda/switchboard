@@ -56,6 +56,10 @@ type texts struct {
 	// fetched heads the pages a plan run read (ADR-074); fetchedMore, with the count, stands for those past the first
 	// maxFetched.
 	fetched, fetchedMore string
+	// The issue of a scheduled check: its title (name), what failed (base, commit, command, how), how it ended (exit
+	// code, or timeout), the heading of the output, what stands for it when there is none or in a public repository
+	// (host, run), how to have it fixed (start label), and the comment when the check passes again (name, commit).
+	checkTitle, checkFailed, checkExit, checkTimeout, checkOutput, checkNoOutput, checkPublic, checkHint, checkPassed string
 	// planImageDropped is the line of a question whose images, or some of them, could not be attached (ADR-069).
 	planImageDropped string
 	// The comment of a plan run that skipped the questions and the approval: its title and its first line; and the
@@ -178,6 +182,16 @@ var english = texts{
 
 	conflictRequeues: "The issue went back to the queue %d time(s) to try again later; the limit is %d.",
 
+	checkTitle:    "Scheduled check failed: %s",
+	checkFailed:   "The scheduled check failed on `%s` at %s.\n\n- Command: `%s`\n- Result: %s",
+	checkExit:     "exit code %d",
+	checkTimeout:  "timed out (%s)",
+	checkOutput:   "The end of its output:",
+	checkNoOutput: "The command wrote nothing.",
+	checkPublic:   "The output is not shown, as this repository is public. It is kept on host %s, in check.log of run %s.",
+	checkHint:     "To have the agent fix it, add the label `%s`. The text above is passed to the run as data only: write instructions, if any, in a comment. While this issue is open, the check reports here.",
+	checkPassed:   "The scheduled check `%s` passes again, at %s. Close this issue if nothing is left to do.",
+
 	progressTitle:    "Progress of the run",
 	toolSep:          ", ",
 	purposeSep:       " | ",
@@ -299,6 +313,16 @@ var japanese = texts{
 	conflictNoFixes: "%sがbaseと衝突しています。自動で直す設定は切ってあります（agent.max_fix_attemptsが0）。",
 
 	conflictRequeues: "順番待ちに%d回入り直しても解けませんでした。入り直しの上限は%d回です。",
+
+	checkTitle:    "定期検査が失敗しました：%s",
+	checkFailed:   "`%s` の %s で、定期検査が失敗しました。\n\n- コマンド：`%s`\n- 結果：%s",
+	checkExit:     "終了コード %d",
+	checkTimeout:  "タイムアウト（%s）",
+	checkOutput:   "出力の末尾：",
+	checkNoOutput: "コマンドの出力はありませんでした。",
+	checkPublic:   "公開リポジトリのため、出力は載せていません。端末 %s の、実行 %s の check.log に残っています。",
+	checkHint:     "エージェントに直させるには、ラベル `%s` を付けます。上の本文は、実行にはデータとしてだけ渡します。指示があれば、コメントに書いてください。このissueが開いている間、同じ検査の結果はここに書きます。",
+	checkPassed:   "定期検査 `%s` は、%s で成功に戻りました。残りの作業が無ければ、このissueを閉じてください。",
 
 	progressTitle:    "実行の進捗",
 	toolSep:          "・",

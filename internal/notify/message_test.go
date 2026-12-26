@@ -48,3 +48,14 @@ func TestDoneMessage(t *testing.T) {
 		t.Fatalf("got %q", gl)
 	}
 }
+
+func TestCheckMessage(t *testing.T) {
+	c := Check{Project: "gh:o/r", Name: "scan", IssueURL: "https://x/1"}
+	if got := c.Text("ja"); got != "❌ 検査が失敗しました：scan\ngh:o/r\nhttps://x/1" {
+		t.Errorf("failed = %q", got)
+	}
+	c.Passed = true
+	if got := c.Text("en"); got != "✅ Check passes again: scan\ngh:o/r\nhttps://x/1" {
+		t.Errorf("passed = %q", got)
+	}
+}

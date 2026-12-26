@@ -21,13 +21,21 @@ var meta = [6]struct{ color, description string }{
 	{"5319e7", "switchboard: the agent finished"},
 }
 
+// checkMeta is the color and the description of the label of the scheduled checks' issues.
+var checkMeta = struct{ color, description string }{"fbca04", "switchboard: a scheduled check failed"}
+
+// EnsureCheck creates the label of the scheduled checks' issues in owner/repo unless it is there.
+func EnsureCheck(ctx context.Context, f forge.Forge, owner, repo string, n config.Labels) (bool, error) {
+	return f.EnsureLabel(ctx, owner, repo, n.Check, checkMeta.color, checkMeta.description)
+}
+
 // ordered returns the state label names from the highest priority to the lowest: running, waiting, the start
 // labels, done.
 func ordered(n config.Labels) []string {
 	return []string{n.Running, n.Waiting, n.Ready, n.Plan, n.Go, n.Done}
 }
 
-// Sync creates the six state labels in every project and returns how many it created. An empty name is skipped.
+// Sync creates the six state labels in every project, and the check label in those with checks, and returns how many it created. An empty name is skipped.
 func Sync(ctx context.Context, f forge.Forge, projects []config.Project, n config.Labels) (int, error) {
 	created := 0
 	for _, p := range projects {
@@ -42,6 +50,16 @@ func Sync(ctx context.Context, f forge.Forge, projects []config.Project, n confi
 			if ok {
 				created++
 			}
+		}
+		if len(p.Checks) == 0 || n.Check == "" {
+			continue
+		}
+		ok, err := EnsureCheck(ctx, f, p.Owner, p.Repo, n)
+		if err != nil {
+			return created, fmt.Errorf("%s: label %s: %w", p.FullName(), n.Check, err)
+		}
+		if ok {
+			created++
 		}
 	}
 	return created, nil

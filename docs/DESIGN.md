@@ -134,6 +134,8 @@ GitHubには「XをYに置き換える」操作がない。書き込み系APIも
 4. runner：worktreeを用意し `claude -p` を起動・監視する（4.4）
 5. finalizer：終了プロトコルを解釈し（5章）、出力検査 → push・PR → コメント → ラベルの順で書き戻す。書き戻しは冪等（同じrunの結果を二重投稿しない：コメント本文のマーカーに `run=` を入れ、投稿前に同じrunのマーカーがないか確認する）
 
+定期検査（ADR-085）：ポーリングのたびと実行が終わるたびに、直す実行と順番待ちへスロットを渡したあと、時刻の来た検査を、来た順に空いたスロットで始める。結果は先にローカルの記録（`checks/`）へ書き、フォージに書けなければ次のポーリングで書き直す。検査のissueは `agent:check` で検索し、投稿者と本文のマーカーで確かめる。
+
 実行中の監視：runnerは実行中も担当issueをポーリング間隔で確認する。issueのclose、または人間による `agent:running` の取り外しを検知したら、プロセスグループを止める。止める順序は、SIGINT（ターンを正常に終える）、猶予後のSIGTERM、SIGKILLとする（SPEC.md 4章「実行を止める」）。SIGTERMから始めるとresultが記録されない〔確認済C23〕。
 
 ### 4.4 Claude Code アダプタ（`internal/adapters/claudecode`）
@@ -387,6 +389,7 @@ CI設定の変更を止める理由：pushしただけでCIが走るため、CI�
 | `run` | 追加 | 実行ID（ULID）。finalizer の二重投稿防止と監査ログとの突合 |
 | `reason` | 追加 | waiting の理由：`question` / `permission` / `error` / `verify` ほか。queued の理由：`max-parallel` / `project-max-parallel` / `limit` / `quota`（ADR-053）、衝突の直しが上限を超えて入り直した `conflict`（ADR-077） |
 | `requeue` | 追加 | 衝突の直しが上限を超えて順番待ちに入り直し、そこから再開した直す実行の着手に付く、入り直しの番号（1から）。直す回数はこの着手から数え直す（ADR-077） |
+| `check` `digest` | 追加 | 定期検査の名前と、失敗の内容のハッシュ。`state=check` のマーカーに付き、`reason` は `failed` か `passed` になる（ADR-085） |
 | `until` | 追加 | 端末が新しい実行を再び始める時刻。上限とクオータの順番待ちと、上限で止まった直す実行の待ちに付く（ADR-053） |
 | `ack` | 追加 | この実行が取り込んだ最後のコメントID（5.3） |
 
@@ -401,6 +404,7 @@ CI設定の変更を止める理由：pushしただけでCIが走るため、CI�
 | `audit.jsonl` | 監査ログ。信頼の判定（採用と破棄、理由、本文のSHA-256）、実行の始まりと終わり、書き戻しの失敗など。1行に1件 |
 | `identities.json` | `trusted_authors` と `agent_identity` のログイン名から固定したユーザーID（6.1） |
 | `issues/<owner>/<repo>/<n>.json`（GitLabは `issues/@gitlab/…`） | issueごとの最新の実行の記録。実行ID、セッションID、状態、始まりと終わり、`ack`、結果 |
+| `checks/<owner>/<repo>/<name>.json`（GitLabは `checks/@gitlab/…`） | 定期検査ごとの記録。数え始めの時刻、最後の実行と結果、issueの番号、失敗の出力の末尾、まだフォージに書けていない結果（ADR-085） |
 | `runs/<run-id>/` | 実行ごとのファイル（下記） |
 | `agent.json`、`last.json`、`queued.json` | 動いているエージェントの情報、最後の実行、順番待ち |
 | `locks/` | issueごとのファイルロック |
@@ -422,6 +426,10 @@ projects:
     base_branch: main
     verify_command: "make test"        # 任意。未設定なら検証なし（ADR-022）
     setup_command: "pnpm install --frozen-lockfile"   # 任意。実行のたびに、claudeの起動の前にsandboxの外で動かす（ADR-070）
+    checks:                            # 任意。決まった時刻に base_branch で動かす検査（ADR-085）
+      - name: vuln
+        schedule: "0 3 * * 1"          # cron式。端末の時刻
+        commands: ["pnpm audit --prod"]
     include_untrusted: false           # 公開リポジトリでは true にできない
     protected_paths_extra: []
 comments:

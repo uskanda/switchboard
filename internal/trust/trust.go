@@ -139,13 +139,27 @@ func (j *Judge) ReadyLabel(ref forge.IssueRef, actor *forge.User) bool {
 	return ok
 }
 
-// Body reports whether the issue title and body may be taken as an instruction: a trusted author, and no untrusted
-// or unknown edit of either. The title goes into the trusted part of the prompt and into the pull request.
+// CheckIssue returns the name of the scheduled check whose issue is is, or "": the agent's account opened it, and its
+// body carries the marker of a check. Such a body holds output of commands and is never an instruction (ADR-085). The
+// marker decides, not the author: the agent may post as the same account as a trusted user.
+func (j *Judge) CheckIssue(is *forge.Issue) string {
+	if is.Author.ID != j.AgentIDOf(is.Ref) {
+		return ""
+	}
+	if m, ok := marker.CheckOf(is.Body); ok {
+		return m.Check
+	}
+	return ""
+}
+
+// Body reports whether a run may start on the issue's title and body: a trusted author, and no untrusted or unknown
+// edit of either. The title goes into the trusted part of the prompt and into the pull request. The issue of a
+// scheduled check needs no trusted author, as its body reaches the run as data only (CheckIssue).
 func (j *Judge) Body(is *forge.Issue) bool {
 	var ok bool
 	var reason string
 	switch {
-	case !j.trusted(&is.Author):
+	case !j.trusted(&is.Author) && j.CheckIssue(is) == "":
 		reason = "author is not trusted"
 	default:
 		if ok, reason = j.editOK(is.BodyEdit); !ok {
@@ -156,6 +170,9 @@ func (j *Judge) Body(is *forge.Issue) bool {
 			break
 		}
 		reason = "trusted author, no untrusted edit"
+		if j.CheckIssue(is) != "" {
+			reason = "issue of a scheduled check, taken as data"
+		}
 	}
 	j.log(is.Ref, "body", &is.Author, ok, reason, is.Title+"\n"+is.Body)
 	return ok
@@ -181,7 +198,12 @@ func (k Kind) String() string {
 func (j *Judge) Comment(ref forge.IssueRef, c forge.Comment) Kind {
 	subject := fmt.Sprintf("comment:%d", c.ID)
 	editOK, why := j.editOK(c.Edit)
-	if _, isMarked := marker.Parse(c.Body); isMarked && c.Author.ID == j.AgentIDOf(ref) && editOK {
+	_, isMarked := marker.Parse(c.Body)
+	if !isMarked {
+		// Text added below the report of a scheduled check does not make its output an instruction.
+		_, isMarked = marker.CheckOf(c.Body)
+	}
+	if isMarked && c.Author.ID == j.AgentIDOf(ref) && editOK {
 		j.log(ref, subject, &c.Author, true, "agent post", c.Body)
 		return AgentPost
 	}

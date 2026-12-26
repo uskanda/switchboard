@@ -82,7 +82,7 @@ projects:
 
 ## Usage
 
-Create the state labels (`agent:ready`, `agent:plan`, `agent:go`, `agent:running`, `agent:waiting`, `agent:done`) in the target repositories. Labels that already exist are left as they are.
+Create the state labels (`agent:ready`, `agent:plan`, `agent:go`, `agent:running`, `agent:waiting`, `agent:done`) in the target repositories. A project with [scheduled checks](#scheduled-checks) also gets `agent:check`. Labels that already exist are left as they are.
 
 ```bash
 switchboard labels sync
@@ -213,6 +213,46 @@ In each of these cases the agent does not start claude, sets the issue to waitin
 - It left changes that git sees in the worktree: a rewritten tracked file, or a new file that is not ignored. The comment lists the changed paths, and the changes stay in the worktree
 
 The whole output is kept in `setup.log` in the run's directory, and the audit log gets a `setup.ran` line. Fix the configuration and reply on the issue to start the next run.
+
+### Scheduled checks
+
+The agent runs the commands in `checks` at set times on the tip of `base_branch`, and opens one issue when they fail. Use it for checks whose result changes while the code does not, such as a vulnerability scan.
+
+```yaml
+projects:
+  - ref: gh:owner/repo
+    setup_command: pnpm install --frozen-lockfile
+    checks:
+      - name: vuln                # lowercase letters, digits, and hyphens; unique in the project
+        schedule: "0 3 * * 1"     # Mondays at 3:00
+        commands:
+          - pnpm audit --prod
+```
+
+`schedule` is a cron expression of five fields: minute, hour, day of the month, month, and day of the week. Write `*`, `1,15`, `1-5`, or `*/15`. Times are on the host's clock. If you restrict both the day of the month and the day of the week, the check runs on days that match either. Then run `switchboard labels sync` to create the label `agent:check`. If it is missing, the agent creates it at the first failure.
+
+This is when a check runs:
+
+- A check you just added, or whose `schedule` you just changed, does not run at once. It waits for its next time
+- If the host or the agent was down at the set time, the check runs once after the start, however many times it missed
+- A check takes one slot of `agent.max_parallel` and `projects[].max_parallel`. Issues and fix runs that can start now go first, and checks take the slots that are left. While new runs are paused, by a usage limit for example, no check starts either
+- With the relay connected, a check can start late by up to the polling interval (`reconcile_interval`)
+- A check cut short because the agent stopped is not a failure. It runs again after the next start
+
+The commands run in the worktree `check-<name>`, after `setup_command`, from top to bottom until one fails. They run outside the sandbox with the environment of the verify command, so no forge token reaches them. `agent.timeout` limits all of them together. Before each run the worktree is set to the tip of `base_branch`; files listed in `.gitignore` (`node_modules`, for example) stay. If your host restricts outgoing traffic, allow the hosts the check needs, such as a vulnerability database, on the host. Otherwise the failed connection counts as a failure of the check.
+
+The result is written like this:
+
+| Result | What the agent does |
+|---|---|
+| Failed, and the check has no open issue | Opens an issue with `agent:check` and notifies Telegram |
+| Failed in the same way as before | Writes nothing. A failure is the same when the command, how it ended, and the end of its output are the same; differences in digits do not count |
+| Failed in another way | Comments on the issue and notifies Telegram |
+| Passed after a failure | Comments once on the issue and notifies Telegram. A person closes the issue |
+
+To have the agent fix it, add a start label such as `agent:ready` to the issue. No fix starts until a person adds the label. The body and the comments the check wrote reach the run as data, never as instructions. Write any instructions in a comment of your own.
+
+In a public repository, the issue shows only the command that failed and its exit code. The output is left out because it may show a weakness that is not fixed yet. In every repository, the whole output is kept in `check.log` in the run's directory. A fix run gets the end of the output and is told not to quote it in the issue or the pull request. That instruction is not a barrier, so check the text of the pull request in a public repository.
 
 ### Extra permissions and instructions for implementation runs
 

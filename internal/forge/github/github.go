@@ -95,7 +95,7 @@ func (e *apiError) Error() string {
 
 func (e *apiError) Unwrap() error {
 	switch e.status {
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusGone: // a deleted issue is gone
 		return forge.ErrNotFound
 	case http.StatusForbidden:
 		return forge.ErrForbidden
