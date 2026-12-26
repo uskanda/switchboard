@@ -264,7 +264,7 @@ func (a *Agent) startFixes(ctx context.Context) {
 		}
 		limit := a.projectLimit(fw.ref)
 		a.mu.Lock()
-		full := len(a.active) >= a.maxParallel
+		full := a.slotsTaken() >= a.maxParallel
 		slot, _, _ := a.hasSlot(fw.ref, limit)
 		w := a.watches[fw.ref]
 		still := w != nil && w.fixWaiting != "" && a.active[fw.ref] == nil

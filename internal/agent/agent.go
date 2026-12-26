@@ -123,8 +123,13 @@ type Agent struct {
 	// resumes marks the queued issues whose queued comment is the resume mark of a run that hit a usage limit: the
 	// comment stays over a restart, and goes when the issue starts or leaves the queue.
 	resumes map[forge.IssueRef]bool
-	limits  map[string]time.Time // by limitKey: when the forge takes reads again after a rate limit (ADR-072)
-	wg      sync.WaitGroup
+	// checks are the scheduled checks that run now, checkWaits when a check whose worktree could not be prepared may
+	// start again, and checkErrs the trouble last logged for each (ADR-085).
+	checks     map[checkKey]*activeCheck
+	checkWaits map[checkKey]time.Time
+	checkErrs  map[checkKey]string
+	limits     map[string]time.Time // by limitKey: when the forge takes reads again after a rate limit (ADR-072)
+	wg         sync.WaitGroup
 
 	pollMu     sync.Mutex // one poll or relay refresh at a time
 	rmu        sync.Mutex
@@ -255,6 +260,9 @@ func (a *Agent) Start(ctx context.Context) error {
 	a.bases = map[string]*baseRead{}
 	a.badGrants = map[string]bool{}
 	a.resumes = map[forge.IssueRef]bool{}
+	a.checks = map[checkKey]*activeCheck{}
+	a.checkWaits = map[checkKey]time.Time{}
+	a.checkErrs = map[checkKey]string{}
 	a.limits = map[string]time.Time{}
 	a.paused, a.cost = nil, costs{}
 	a.scanned = time.Time{}
@@ -397,7 +405,7 @@ func (a *Agent) poll(ctx context.Context, ps []config.Project) error {
 		a.rmu.Unlock()
 	}
 	a.cleanClosed(ctx)
-	a.drain(ctx)
+	a.fill(ctx)
 	a.checkWatches(ctx)
 	return errors.Join(errs...)
 }
@@ -918,7 +926,7 @@ func (a *Agent) afterRun(p config.Project, ref forge.IssueRef, state string) {
 	if state == "waiting" || state == "done" || state == marker.Queued {
 		a.resume(p, ref)
 	}
-	a.drain(a.ctx)
+	a.fill(a.ctx)
 	a.retune() // a queued issue that failed to start is evaluated again within poll_interval
 }
 
@@ -973,7 +981,7 @@ func (a *Agent) drain(ctx context.Context) {
 	for _, ref := range refs {
 		limit := a.projectLimit(ref)
 		a.mu.Lock()
-		full := len(a.active) >= a.maxParallel
+		full := a.slotsTaken() >= a.maxParallel
 		q, ok := a.pending[ref]
 		p := q.project
 		slot, _, _ := a.hasSlot(ref, limit)
@@ -1041,23 +1049,32 @@ func (a *Agent) hasSlot(ref forge.IssueRef, limit int) (bool, string, int) {
 	if reason, _ := a.pausedLocked(); reason != "" {
 		return false, reason, 0
 	}
-	if len(a.active) >= a.maxParallel {
+	if a.slotsTaken() >= a.maxParallel {
 		return false, marker.QueuedHost, a.maxParallel
 	}
 	if limit == 0 {
 		return true, "", 0
 	}
 	n := 0
-	for r := range a.active {
+	count := func(r forge.IssueRef) {
 		if r.Kind() == ref.Kind() && strings.EqualFold(r.Owner, ref.Owner) && strings.EqualFold(r.Repo, ref.Repo) {
 			n++
 		}
+	}
+	for r := range a.active {
+		count(r)
+	}
+	for _, c := range a.checks {
+		count(c.ref)
 	}
 	if n >= limit {
 		return false, marker.QueuedProject, limit
 	}
 	return true, "", 0
 }
+
+// slotsTaken is how many slots of the host are taken, by runs and by scheduled checks. Call it with mu held.
+func (a *Agent) slotsTaken() int { return len(a.active) + len(a.checks) }
 
 // projectLimit is the limit of ref's project as configured now, or 0 when it has none. Projects are read under pmu,
 // which is never taken with mu held.
