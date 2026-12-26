@@ -398,7 +398,16 @@ func (a *Agent) work(ctx context.Context, pl *plan, rec record) (o *outcome) {
 	include := p.IncludeUntrusted && a.isPrivate(p.Ref)
 	in := prompt.Input{Ref: is.Ref, Title: is.Title, Body: is.Body, IncludeUntrusted: include, Nonce: newID(),
 		Resumed: pl.resumeNote != 0 && isPause(pl.resumeReason) && pl.kind != planRun}
+	check := a.judgeOf(is.Ref).CheckIssue(is)
+	if check != "" {
+		// The issue of a scheduled check holds output of commands: the body becomes a fixed text, and what the check
+		// wrote goes in as data (ADR-085).
+		in.Body, in.Check = prompt.CheckBody(check, !a.isPrivate(p.Ref)), a.checkData(p, check, is, pl.comments)
+	}
 	for i, c := range pl.comments {
+		if a.isCheckPost(is.Ref, c) {
+			continue
+		}
 		var k prompt.Kind
 		switch pl.kinds[i] {
 		case trust.Instruction:

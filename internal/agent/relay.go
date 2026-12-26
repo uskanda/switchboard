@@ -174,7 +174,7 @@ func (a *Agent) refresh(p config.Project) {
 	if err := errors.Join(a.pollProject(ctx, p)...); err != nil && ctx.Err() == nil {
 		a.logf("relay refresh: %v", err)
 	}
-	a.drain(ctx)
+	a.fill(ctx)
 	a.retune()
 }
 

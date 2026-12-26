@@ -15,7 +15,7 @@ const pruneEvery = 24 * time.Hour
 
 // pruneRuns removes the directories of the runs (runs/<run-id>/) nothing wrote to for agent.retention, and returns how
 // many it removed. It keeps every run that still goes, every run whose write-back is still to be tried, and the run
-// each issue's record names: the next plan run reads that run's launch.json to fork from its session. A retention of 0
+// the record of each issue and each scheduled check names: the next plan run reads that run's launch.json to fork from its session. A retention of 0
 // keeps every run.
 func (a *Agent) pruneRuns(now time.Time) int {
 	keepFor := a.Config.Agent.Retention()
@@ -62,11 +62,14 @@ func (a *Agent) keptRuns() map[string]bool {
 	for _, act := range a.active {
 		keep[act.run] = true
 	}
+	for _, c := range a.checks {
+		keep[c.run] = true
+	}
 	for _, w := range a.writebacks {
 		keep[w.o.Run] = true
 	}
 	a.mu.Unlock()
-	_ = filepath.WalkDir(filepath.Join(a.State.Path, "issues"), func(path string, d fs.DirEntry, err error) error {
+	read := func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".json") {
 			return nil
 		}
@@ -79,7 +82,10 @@ func (a *Agent) keptRuns() map[string]bool {
 			keep[rec.Run] = true
 		}
 		return nil
-	})
+	}
+	for _, sub := range []string{"issues", "checks"} {
+		_ = filepath.WalkDir(filepath.Join(a.State.Path, sub), read)
+	}
 	return keep
 }
 

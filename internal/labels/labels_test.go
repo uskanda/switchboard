@@ -184,3 +184,20 @@ func TestSwapRemovesTheStartLabel(t *testing.T) {
 		t.Fatalf("labels = %v", got)
 	}
 }
+
+func TestSyncCreatesTheCheckLabelOnlyForProjectsWithChecks(t *testing.T) {
+	f, _, _ := setup(t)
+	f.AddRepo("alice", "plain", true)
+	n := names
+	n.Check = "agent:check"
+	projects := []config.Project{
+		{Owner: "alice", Repo: "sandbox", Checks: []config.Check{{Name: "scan"}}},
+		{Owner: "alice", Repo: "plain"},
+	}
+	if created, err := Sync(context.Background(), f, projects, n); err != nil || created != 13 {
+		t.Fatalf("Sync = %d, %v", created, err)
+	}
+	if got := f.RepoLabels("alice", "plain"); len(got) != 6 {
+		t.Fatalf("labels of the project without checks = %v", got)
+	}
+}

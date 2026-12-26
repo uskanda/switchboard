@@ -142,3 +142,22 @@ func TestUntrustedPolicy(t *testing.T) {
 		t.Error("include_untrusted on a public repository must be an error")
 	}
 }
+
+func TestTheIssueOfAScheduledCheck(t *testing.T) {
+	bot := forge.User{Login: "bot", ID: 5}
+	j := &Judge{Trusted: map[int64]bool{1: true}, AgentID: 5, Audit: &recorder{}}
+	body := "failed\n\n" + marker.Marker{Host: "h", Run: "r", State: marker.Checked, Reason: marker.CheckFailed, At: time.Now(), Check: "scan"}.Format()
+	is := &forge.Issue{Author: bot, Body: body}
+	if j.CheckIssue(is) != "scan" || !j.Body(is) {
+		t.Error("an issue the agent opened for a check must be accepted")
+	}
+	if is := (&forge.Issue{Author: mallory, Body: body}); j.CheckIssue(is) != "" || j.Body(is) {
+		t.Error("a check marker in an issue of somebody else must be refused")
+	}
+	if j.Body(&forge.Issue{Author: bot, Body: "failed"}) {
+		t.Error("an issue of the untrusted bot without the marker must be refused")
+	}
+	if j.Body(&forge.Issue{Author: bot, Body: body, BodyEdit: forge.Edit{Edited: true, Editor: &mallory}}) {
+		t.Error("a check issue edited by an untrusted user must be refused")
+	}
+}
