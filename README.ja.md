@@ -148,6 +148,8 @@ make verify
 
 `make verify` は、Goの検査とテストに加えて、`web/` と `app/` の検査も実行する。AndroidのAPKを作る `make app-apk` だけは、JDKとAndroid SDKも要る。画面の見た目の基準は [DESIGN.md](DESIGN.md)、使う人と目的は [PRODUCT.md](PRODUCT.md) にある。紹介ページは `site/` にあり、mainに入るとGitHub Pagesに公開される。
 
+`make audit` は、出荷するnpmの依存にある、既知の重大（critical）と高（high）の脆弱性を一覧にする。npmのレジストリに問い合わせ、結果はコードを変えなくても変わるので、`make verify` とCIでは動かさない。定期検査で `node scripts/audit.mjs` を動かす。
+
 実物の `claude` で、着手から質問、返答、完了までを通す確認もある。モデルを呼ぶため、`make verify` とCIでは動かない。
 
 ```bash

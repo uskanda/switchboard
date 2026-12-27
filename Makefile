@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 GO ?= go
 
-.PHONY: verify verify-fmt verify-vet verify-test verify-web verify-app build install restart deploy-check deploy app-apk
+.PHONY: verify verify-fmt verify-vet verify-test verify-web verify-app audit build install restart deploy-check deploy app-apk
 
 # The systemd units `switchboard service install` (and its --relay/--inbox/--web variants) put in place.
 SERVICES := switchboard-relay.service switchboard-inbox.service switchboard-agent.service switchboard-web.service
@@ -31,6 +31,10 @@ verify-web:
 # app/ is the Android app, the web inbox in a WebView. Its checks need neither a JDK nor the Android SDK; app-apk does.
 verify-app:
 	@cd app && pnpm install --frozen-lockfile --silent && pnpm typecheck && pnpm lint && pnpm test --silent && echo "[app] ok"
+
+# Not part of verify: its result changes when an advisory is published, not when the code does. A scheduled check runs it.
+audit: ## List the known high and critical vulnerabilities of the npm dependencies that ship (asks the registry)
+	@node scripts/audit.mjs
 
 build: ## Build bin/switchboard and bin/switchboard-web
 	@$(GO) build -o bin/switchboard ./cmd/switchboard

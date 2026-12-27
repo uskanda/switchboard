@@ -148,6 +148,8 @@ make verify
 
 `make verify` runs the Go checks and tests, and the checks for `web/` and `app/` as well. Only `make app-apk`, which builds the Android APK, also needs a JDK and the Android SDK. [DESIGN.md](DESIGN.md) (Japanese) sets the visual standard for the screens, and [PRODUCT.md](PRODUCT.md) (Japanese) describes who uses switchboard and why. The project site lives in `site/`, and GitHub Pages publishes it when it reaches main.
 
+`make audit` lists the known high and critical vulnerabilities of the npm dependencies that ship. It asks the npm registry, and its result changes without a change to the code, so neither `make verify` nor CI runs it. Run `node scripts/audit.mjs` as a scheduled check instead.
+
 A separate test drives a real `claude` through a whole cycle: starting work, asking a question, receiving the reply, and finishing. It calls the model, so `make verify` and CI do not run it.
 
 ```bash
