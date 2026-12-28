@@ -419,7 +419,7 @@ mainのコミットに `v` で始まるタグ（`v1.4.0` など）を付けてpu
 | ファイル | 中身 |
 |---|---|
 | `VERSION` | 1行で `<通し番号> <コミットのsha> <タグ>`。通し番号は増える一方で、タグはpushしたものです |
-| `switchboard-darwin-arm64.tar.gz` | macOSのarm64でビルドした `bin/switchboard` と `bin/switchboard-web` |
+| `switchboard-darwin-arm64.tar.gz` | macOSのarm64向けにビルドした `bin/switchboard` と `bin/switchboard-web` |
 | `SHA256SUMS` | `VERSION` とtarのSHA-256 |
 | `SHA256SUMS.sig` | `SHA256SUMS` を名前空間 `pull-deploy` で `ssh-keygen -Y sign` した署名 |
 

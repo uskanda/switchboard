@@ -53,7 +53,13 @@ jobs:
 
   build:
     needs: verify
-    runs-on: macos-15
+    # Cross-compiled on Linux: macOS runners are often not assigned in time, which cancels the release (ADR-086). The
+    # host starts the new binaries and rolls back when its check fails.
+    runs-on: ubuntu-latest
+    env:
+      GOOS: darwin
+      GOARCH: arm64
+      CGO_ENABLED: '0'
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
     steps:
@@ -77,9 +83,15 @@ jobs:
         run: |
           mkdir -p stage/bin
           install -m 0755 bin/switchboard bin/switchboard-web stage/bin/
-          ./stage/bin/switchboard help >/dev/null
-          # Only the two files, with no directory entry and no AppleDouble files: the host refuses anything else.
-          COPYFILE_DISABLE=1 tar -C stage -czf "$ASSET" bin/switchboard bin/switchboard-web
+          # They cannot run here, so check that each is a macOS arm64 executable with the ad-hoc signature the Go linker
+          # adds: arm64 Macs refuse to run a binary without one.
+          for f in stage/bin/*; do
+            file "$f"
+            file "$f" | grep -q 'Mach-O 64-bit arm64 executable'
+            LC_ALL=C grep -aq "$(printf '\372\336\014\300')" "$f"
+          done
+          # Only the two files, with no directory entry: the host refuses anything else.
+          tar -C stage -czf "$ASSET" bin/switchboard bin/switchboard-web
           tar -tzf "$ASSET"
       - uses: actions/upload-artifact@v4
         with:
