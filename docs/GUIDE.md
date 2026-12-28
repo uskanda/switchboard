@@ -423,7 +423,7 @@ A release has four files:
 | File | Contents |
 |---|---|
 | `VERSION` | One line: `<serial> <commit sha> <tag>`. The serial only grows; the tag is the one you pushed |
-| `switchboard-darwin-arm64.tar.gz` | `bin/switchboard` and `bin/switchboard-web`, built on macOS arm64 |
+| `switchboard-darwin-arm64.tar.gz` | `bin/switchboard` and `bin/switchboard-web`, built for macOS arm64 |
 | `SHA256SUMS` | SHA-256 of `VERSION` and the tarball |
 | `SHA256SUMS.sig` | `ssh-keygen -Y sign` of `SHA256SUMS` with the namespace `pull-deploy` |
 
