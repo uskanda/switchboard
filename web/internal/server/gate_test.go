@@ -60,3 +60,15 @@ func TestThePageCannotResumeTheGate(t *testing.T) {
 		t.Errorf("GET /api/gate/stop: status = %d, stopped = %d", w.Code, f.stopped)
 	}
 }
+
+// The page cannot put a lowered level back either: that is done on the host of the inbox service.
+func TestThePageCannotPutALoweredLevelBack(t *testing.T) {
+	f := &fakeInbox{}
+	for _, path := range []string{"/api/gate/restore", "/api/gate/restore/gh:o%2Fr", "/api/gate/demoted", "/api/gate/level"} {
+		for _, method := range []string{"POST", "PUT", "DELETE"} {
+			if w := do(newServer(f), method, path, `{"project":"gh:o/r"}`, good); w.Code != http.StatusNotFound {
+				t.Errorf("%s %s: status = %d, want 404", method, path, w.Code)
+			}
+		}
+	}
+}

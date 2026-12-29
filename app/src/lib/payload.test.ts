@@ -42,6 +42,22 @@ describe("routeOf", () => {
     expect(routeOf("approve", merged)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2312" });
   });
 
+  // A level the gate lowered (ADR-089): ref is the issue whose merge was the cause, project the one that was lowered.
+  const demoted = {
+    ref: "gh:o/r#12", state: "demoted", since: "2026-11-02T09:30:00Z", project: "gh:o/r", from: "always", level: "auto", cause: "base_ci",
+    change_number: 9,
+  };
+
+  it("reads the notification of a level the gate lowered", () => {
+    expect(payloadOf({ body: JSON.stringify(demoted) })).toEqual(demoted);
+  });
+
+  it("opens the settings on a level the gate lowered, whatever was pressed", () => {
+    expect(routeOf("expo.modules.notifications.actions.DEFAULT", demoted)).toEqual({ kind: "open", path: "/settings" });
+    expect(routeOf("merge", demoted)).toEqual({ kind: "open", path: "/settings" });
+    expect(routeOf("approve", demoted)).toEqual({ kind: "open", path: "/settings" });
+  });
+
   it("opens the plan instead of approving it while the WUI asks for a login", () => {
     expect(routeOf("approve", plan, true)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2320" });
   });

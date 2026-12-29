@@ -120,9 +120,14 @@ describe("the merge gate on the page of one issue", () => {
 });
 
 const result = { ref: "gh:o/r#12", number: 48, sha: "abc1234def", level: "auto", at: "2026-11-01T09:00:00Z" };
+const lowered = { ref: "gh:o/r", configured: "always", level: "auto", cause: "base_ci", issue: "gh:o/r#12", number: 48, at: "2026-11-01T09:00:00Z" };
 
 /** listing answers the listing with the state of the gate and what it merged, and the settings' own reads. */
-function listing(gate_state: { running: boolean; stopped?: string } | undefined, more: Record<string, Answer> = {}, gate_results: (typeof result)[] = []) {
+function listing(
+  gate_state: { running: boolean; stopped?: string; demoted?: (typeof lowered)[] } | undefined,
+  more: Record<string, Answer> = {},
+  gate_results: (typeof result)[] = [],
+) {
   answer({
     "GET /api/inbox": { status: 200, body: { items: [], errors: [], fetched_at: "", gate_state, gate_results } },
     "GET /api/instructions": { status: 200, body: { host: "desk", items: [] } },
@@ -236,6 +241,66 @@ describe("the merge gate on the settings page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Stop the gate?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
     await screen.findByText("The gate is stopped");
+  });
+
+  it("shows a project whose level was lowered, with the command that puts it back and no way to do so on the page", async () => {
+    listing({ running: false, stopped: "manual", demoted: [lowered] });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    const item = within(within(section).getByRole("list", { name: "段階の下がったプロジェクト" })).getByRole("listitem");
+    expect(item).toHaveTextContent("gh:o/r");
+    expect(item).toHaveTextContent("設定は always、今は auto です。");
+    expect(item).toHaveTextContent("関門がマージした #48 の後で、統合先のCIが失敗しました。");
+    expect(item).toHaveTextContent("switchboard inbox gate restore gh:o/r");
+    expect(item).toHaveTextContent("この画面からは戻せません。");
+    expect(within(section).queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the stop as the only button while a level is lowered and the gate runs", async () => {
+    listing({ running: true, demoted: [lowered] });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    await within(section).findByRole("list", { name: "段階の下がったプロジェクト" });
+    expect(within(section).getAllByRole("button").map((b) => b.textContent)).toEqual(["関門を止める"]);
+  });
+
+  it("names a revert, a merge request, and a project the gate no longer merges in", async () => {
+    listing({
+      running: true,
+      demoted: [lowered, { ref: "gl:nas/x", configured: "auto", level: "never", cause: "revert", issue: "gl:nas/x#3", number: 7, at: "2026-11-02T09:00:00Z" }],
+    });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    const items = within(await within(section).findByRole("list", { name: "段階の下がったプロジェクト" })).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[1]).toHaveTextContent("gl:nas/x");
+    expect(items[1]).toHaveTextContent("設定は auto、今は never です。");
+    expect(items[1]).toHaveTextContent("関門は、このプロジェクトでマージしません。");
+    expect(items[1]).toHaveTextContent("関門がマージした !7 が、取り消されました。");
+    expect(items[1]).toHaveTextContent("switchboard inbox gate restore gl:nas/x");
+    expect(items[0]).not.toHaveTextContent("関門は、このプロジェクトでマージしません。");
+  });
+
+  it("shows no list of lowered levels when none is lowered", async () => {
+    listing({ running: true });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    expect(within(section).queryByRole("list", { name: "段階の下がったプロジェクト" })).toBeNull();
+  });
+
+  it("shows a lowered level in English when the language is English", async () => {
+    setLanguageChoice("en");
+    listing({ running: true, demoted: [lowered, { ...lowered, ref: "gh:o/s", cause: "revert", level: "never", configured: "auto" }] });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "Merge gate" });
+    const items = within(await within(section).findByRole("list", { name: "Projects with a lowered level" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Set to always, now auto.");
+    expect(items[0]).toHaveTextContent("The CI of the base branch failed after the gate merged #48.");
+    expect(items[0]).toHaveTextContent("switchboard inbox gate restore gh:o/r");
+    expect(items[0]).toHaveTextContent("This page cannot put it back.");
+    expect(items[1]).toHaveTextContent("Set to auto, now never.");
+    expect(items[1]).toHaveTextContent("The gate does not merge in this project.");
+    expect(items[1]).toHaveTextContent("#48, which the gate merged, was reverted.");
   });
 
   it("says so when the stop fails", async () => {

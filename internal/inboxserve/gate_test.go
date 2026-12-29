@@ -56,8 +56,14 @@ type gateWorld struct {
 
 // gatePushes is a GateNotifier that keeps what it was told.
 type gatePushes struct {
-	mu   sync.Mutex
-	sent []gatePush
+	mu      sync.Mutex
+	sent    []gatePush
+	demoted []gateDemotedPush
+}
+
+type gateDemotedPush struct {
+	demotion inboxapi.GateDemotion
+	from     string
 }
 
 type gatePush struct {
@@ -75,6 +81,18 @@ func (p *gatePushes) all() []gatePush {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]gatePush(nil), p.sent...)
+}
+
+func (p *gatePushes) GateDemoted(_ context.Context, d inboxapi.GateDemotion, from string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.demoted = append(p.demoted, gateDemotedPush{d, from})
+}
+
+func (p *gatePushes) lowered() []gateDemotedPush {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]gateDemotedPush(nil), p.demoted...)
 }
 
 func green(name string) forge.Check {

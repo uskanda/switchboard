@@ -146,3 +146,26 @@ func TestWatcherAppliesMergeWithTheProjectsOnly(t *testing.T) {
 		t.Errorf("ignored = %q, want agent,inbox: they wait for a restart", got)
 	}
 }
+
+// The levels run from always, the widest, to never, the strictest; a value that is none of the three lets nothing
+// through, so it counts as never.
+func TestMergeLevelsRunFromAlwaysToNever(t *testing.T) {
+	for _, tc := range []struct{ a, b, stricter Merge }{
+		{MergeAlways, MergeAlways, MergeAlways},
+		{MergeAlways, MergeAuto, MergeAuto},
+		{MergeAuto, MergeAlways, MergeAuto},
+		{MergeAuto, MergeNever, MergeNever},
+		{MergeNever, MergeAlways, MergeNever},
+		{MergeAlways, "", MergeNever},
+		{"sometimes", MergeAuto, MergeNever},
+	} {
+		if got := tc.a.Stricter(tc.b); got != tc.stricter {
+			t.Errorf("the stricter of %q and %q = %q, want %q", tc.a, tc.b, got, tc.stricter)
+		}
+	}
+	for level, lower := range map[Merge]Merge{MergeAlways: MergeAuto, MergeAuto: MergeNever, MergeNever: MergeNever, "": MergeNever, "sometimes": MergeNever} {
+		if got := level.Lower(); got != lower {
+			t.Errorf("one step below %q = %q, want %q", level, got, lower)
+		}
+	}
+}

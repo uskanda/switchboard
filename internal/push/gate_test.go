@@ -65,3 +65,53 @@ func TestAGateMessageThatFailsIsAuditedAndTheOtherDevicesStillGetIt(t *testing.T
 		t.Fatalf("devices = %v, audit = %v", left, a.events)
 	}
 }
+
+func demoted(project, issue, cause string) inboxapi.GateDemotion {
+	return inboxapi.GateDemotion{Ref: project, Configured: "always", Level: "auto", Cause: cause, Issue: issue, Number: 9, At: mergedAt}
+}
+
+// A level the gate lowered is told to every device, once, when it is lowered.
+func TestALoweredLevelIsSentToEveryDevice(t *testing.T) {
+	n, s, _ := newNotifier(t, "dev-a", "dev-b")
+	n.GateDemoted(context.Background(), demoted("gh:o/r", "gh:o/r#50", inboxapi.GateCauseBaseCI), "always")
+	if got := strings.Join(s.titles(), ","); got != "dev-a:o/r: merge lowered to auto,dev-b:o/r: merge lowered to auto" {
+		t.Fatalf("sent = %s", got)
+	}
+}
+
+// The message names the project, the level before and now, the cause and the change request that was the cause. It
+// has no buttons: a lowered level is put back on the host only.
+func TestTheDemotionMessageNamesTheProjectTheLevelsAndTheCause(t *testing.T) {
+	d := DemotionMessage(demoted("gh:o/r", "gh:o/r#50", inboxapi.GateCauseBaseCI), "always")
+	if d["title"] != "o/r: merge lowered to auto" || d["message"] != "The CI of the base branch failed after #9 (always to auto)" || d["channelId"] != Channel {
+		t.Fatalf("data = %v", d)
+	}
+	if _, has := d["categoryId"]; has {
+		t.Fatalf("the message of a lowered level has buttons: %v", d)
+	}
+	p := payload(t, d)
+	if p["ref"] != "gh:o/r#50" || p["state"] != "demoted" || p["since"] != "2026-11-01T09:00:00Z" || p["project"] != "gh:o/r" || p["from"] != "always" ||
+		p["level"] != "auto" || p["cause"] != "base_ci" || p["change_number"] != float64(9) || len(p) != 8 {
+		t.Fatalf("payload = %v", p)
+	}
+	// A revert, of a merge request.
+	d = DemotionMessage(demoted("gl:nas/tools/sb", "gl:nas/tools/sb#7", inboxapi.GateCauseRevert), "always")
+	if d["title"] != "nas/tools/sb: merge lowered to auto" || d["message"] != "!9 was reverted (always to auto)" {
+		t.Fatalf("data = %v", d)
+	}
+	if p := payload(t, d); p["cause"] != "revert" || p["ref"] != "gl:nas/tools/sb#7" {
+		t.Fatalf("payload = %v", p)
+	}
+}
+
+func TestADemotionMessageThatFailsIsAudited(t *testing.T) {
+	n, s, a := newNotifier(t, "dev-a", "dev-b")
+	s.fail = map[string]error{"dev-a": errors.New("503")}
+	n.GateDemoted(context.Background(), demoted("gh:o/r", "gh:o/r#50", inboxapi.GateCauseBaseCI), "always")
+	if got := strings.Join(s.titles(), ","); got != "dev-b:o/r: merge lowered to auto" {
+		t.Fatalf("sent = %s", got)
+	}
+	if len(a.events) != 1 || a.events[0] != "push.failed" || a.fields[0]["project"] != "gh:o/r" || a.fields[0]["kind"] != "demoted" {
+		t.Fatalf("audit = %v %v", a.events, a.fields)
+	}
+}

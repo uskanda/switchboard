@@ -257,3 +257,91 @@ func TestTheGateIsStoppedWithAConfigurationThatDoesNotLoad(t *testing.T) {
 		t.Fatalf("resume: exit code %d\n%s%s", code, out.String(), errOut.String())
 	}
 }
+
+// lowerOnHost writes a state directory in which the gate merged a change request of project and lowered its level
+// for the failed CI of the base branch.
+func lowerOnHost(t *testing.T, d state.Dir, project string, configured config.Merge) {
+	t.Helper()
+	store := gatestate.Open(d)
+	m := gatestate.Merge{Ref: project + "#50", CR: 9, SHA: "abc1234def", Landed: "m2", Base: "main", Level: string(configured), At: time.Now().Add(-time.Hour)}
+	if err := store.AddMerge(m); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := store.Demote(m, configured, gatestate.CauseBaseCI, ""); err != nil || d == nil {
+		t.Fatalf("Demote = %+v, %v", d, err)
+	}
+}
+
+// A lowered level is put back on the host, by writing the state directory: the project goes by its configured merge
+// again. It is written to the audit log.
+func TestALoweredLevelIsPutBackOnTheHost(t *testing.T) {
+	d := state.Dir{Path: t.TempDir()}
+	lowerOnHost(t, d, "gl:nas/b", config.MergeAlways)
+	lowerOnHost(t, d, "gh:o/r", config.MergeAuto)
+	store := gatestate.Open(d)
+	var out bytes.Buffer
+	if err := gateRestore(&out, d, "gl:nas/b"); err != nil || !strings.Contains(out.String(), "gl:nas/b goes by its configured merge again") {
+		t.Fatalf("restore: %v\n%s", err, out.String())
+	}
+	st, err := store.Read()
+	if err != nil || st.LevelOf("gl:nas/b", config.MergeAlways) != config.MergeAlways || st.LevelOf("gh:o/r", config.MergeAuto) != config.MergeNever {
+		t.Fatalf("after the restore: %+v, %v", st.Demoted, err)
+	}
+	// A project that is not lowered: nothing changes, and the command names those that are.
+	out.Reset()
+	if err := gateRestore(&out, d, "gl:nas/b"); err != nil || !strings.Contains(out.String(), "the level of gl:nas/b was not lowered") || !strings.Contains(out.String(), "gh:o/r") {
+		t.Fatalf("a second restore: %v\n%s", err, out.String())
+	}
+	log, err := os.ReadFile(filepath.Join(d.Path, "audit.jsonl"))
+	if err != nil || strings.Count(string(log), `"gate.restored"`) != 1 || !strings.Contains(string(log), `"project":"gl:nas/b"`) || !strings.Contains(string(log), `"by":"cli"`) {
+		t.Fatalf("audit log: %v\n%s", err, log)
+	}
+}
+
+// status shows the level a project was lowered to beside its configured merge, why, and the command that puts it
+// back.
+func TestGateStatusShowsALoweredLevel(t *testing.T) {
+	d := state.Dir{Path: t.TempDir()}
+	lowerOnHost(t, d, "gl:nas/b", config.MergeAlways)
+	var out bytes.Buffer
+	if err := gateStatus(&out, load(t, gateProjects), d); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"gl:nas/b  always", "lowered to auto", "the CI of the base branch failed after !9", "switchboard inbox gate restore gl:nas/b"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("status lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "gh:o/r    auto    merge_observe  lowered") {
+		t.Errorf("status shows a project as lowered that is not:\n%s", got)
+	}
+}
+
+// restore takes the project as its one argument, is listed, and does not read the configuration file.
+func TestTheRestoreCommandTakesOneProject(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	d := state.Dir{Path: state.DefaultDir()}
+	lowerOnHost(t, d, "gh:o/r", config.MergeAlways)
+	var out, errOut bytes.Buffer
+	if code := cli.Run([]string{"--help"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "inbox gate restore") {
+		t.Fatalf("help does not list inbox gate restore (exit code %d)", code)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nprojects: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"inbox", "gate", "restore", "--config", path}, {"inbox", "gate", "restore", "gh:o/r", "gh:o/s", "--config", path}} {
+		errOut.Reset()
+		if code := cli.Run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage: switchboard inbox gate restore PROJECT") {
+			t.Errorf("%v: exit code %d, stderr %q; want a usage error", args, code, errOut.String())
+		}
+	}
+	out.Reset()
+	if code := cli.Run([]string{"inbox", "gate", "restore", "gh:o/r", "--config", path}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "gh:o/r goes by its configured merge again") {
+		t.Fatalf("restore: exit code %d\n%s%s", code, out.String(), errOut.String())
+	}
+	if st, err := gatestate.Open(d).Read(); err != nil || len(st.Demoted) != 0 {
+		t.Fatalf("after the restore: %+v, %v", st.Demoted, err)
+	}
+}
