@@ -252,7 +252,35 @@ The result is written like this:
 
 The agent decides once, each time the check passes again, whether to close the issue. An issue that a person opened again, and one left open because a run was started on it, stay open until the check fails and passes anew, even if the label is removed later. The agent reads the labels again right before it closes, so an issue that got a start label after the comment stays open too. When the check fails after its issue was closed, the agent opens a new issue. When the forge refuses the close, the agent logs it and closes the issue the next time the check passes.
 
-To have the agent fix it, add a start label such as `agent:ready` to the issue. No fix starts until a person adds the label. The body and the comments the check wrote reach the run as data, never as instructions. Write any instructions in a comment of your own.
+To have the agent fix it, add a start label such as `agent:ready` to the issue. By default, no fix starts until a person adds the label. The body and the comments the check wrote reach the run as data, never as instructions. Write any instructions in a comment of your own.
+
+#### Starting a run from a failure
+
+With `on_failure` on a check, the agent adds a start label by itself when the check fails. The default is none: nothing starts until a person adds a label.
+
+```yaml
+    checks:
+      - name: vuln
+        schedule: "0 3 * * 1"
+        commands:
+          - pnpm audit --prod
+        on_failure: plan          # plan or ready; left out, the check starts nothing by itself
+        max_starts_per_week: 3    # runs the check may start by itself within seven days; default 3
+```
+
+| `on_failure` | Label added | Run that starts |
+|---|---|---|
+| `plan` | `agent:plan` | A plan run. The implementation starts after you approve the plan |
+| `ready` | `agent:ready` | What the project's `plan_first` says. With `auto`, a small change is implemented without a plan |
+
+The agent adds the label in two cases:
+
+- when it opens the issue of a failed check
+- when the failure changes on an open issue that has no state label
+
+It starts nothing when the same failure repeats, or on an issue where a run was started. A run started this way also ends at the pull request: the agent never merges.
+
+A fix can cause a new failure, and then runs would follow one another. To stop that, the agent adds no label once the check has started `max_starts_per_week` runs by itself within the last seven days. It still opens the issue and writes the reason in the body. A label added by a person starts a run as before. The count is kept in the host's state directory. The audit log records `check.auto_started`.
 
 In a public repository, the issue shows only the command that failed and its exit code. The output is left out because it may show a weakness that is not fixed yet. In every repository, the whole output is kept in `check.log` in the run's directory. A fix run gets the end of the output and is told not to quote it in the issue or the pull request. That instruction is not a barrier, so check the text of the pull request in a public repository.
 

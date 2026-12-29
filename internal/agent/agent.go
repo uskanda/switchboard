@@ -728,8 +728,12 @@ func (a *Agent) decide(ctx context.Context, p config.Project, ref forge.IssueRef
 		// open to groups, people and the agent post as different accounts, and the exception does not hold (issue
 		// #146); an inbox of its owner alone is one person's, as without a login (ADR-084).
 		if pl.resumeNote, pl.resumeReason = pl.limitResume(); pl.resumeNote == 0 {
-			if auth := a.Config.Inbox.Auth; (auth != nil && !auth.OwnerOnly()) || !j.ReadyLabel(ref, actor) {
-				return nil, nil
+			// A scheduled check with on_failure puts the start label on its own issue (ADR-088): that label starts a
+			// run whoever the agent posts as. The check is written in this host's configuration only.
+			if !a.autoStarted(p, is, st) {
+				if auth := a.Config.Inbox.Auth; (auth != nil && !auth.OwnerOnly()) || !j.ReadyLabel(ref, actor) {
+					return nil, nil
+				}
 			}
 			byAgent = false
 		}

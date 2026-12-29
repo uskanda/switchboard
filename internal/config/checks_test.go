@@ -35,6 +35,9 @@ func TestWrongChecksAreRefused(t *testing.T) {
 		"no command":   {"      - {name: a, schedule: '0 3 * * *'}\n", "checks[0].commands"},
 		"blank":        {"      - {name: a, schedule: '0 3 * * *', commands: ['']}\n", "checks[0].commands[0]"},
 		"every (typo)": {"      - {name: a, every: 24h, commands: [x]}\n", "every"},
+		"on_failure":   {"      - {name: a, schedule: '0 3 * * *', commands: [x], on_failure: go}\n", "checks[0].on_failure"},
+		"starts":       {"      - {name: a, schedule: '0 3 * * *', commands: [x], max_starts_per_week: -1}\n", "checks[0].max_starts_per_week"},
+		"no starts":    {"      - {name: a, schedule: '0 3 * * *', commands: [x], on_failure: plan, max_starts_per_week: 0}\n", "checks[0].max_starts_per_week"},
 	} {
 		if _, err := Load(write(t, withChecks(c.checks))); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, c.want)
@@ -45,5 +48,22 @@ func TestWrongChecksAreRefused(t *testing.T) {
 func TestCheckLabelMustNotBeAStateLabel(t *testing.T) {
 	if _, err := Load(write(t, valid+"labels: {check: 'agent:ready'}\n")); err == nil || !strings.Contains(err.Error(), "labels.check") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestACheckStartsNothingByItselfUnlessToldTo(t *testing.T) {
+	c, err := Load(write(t, withChecks(`      - {name: a, schedule: '0 3 * * *', commands: [x]}
+      - {name: b, schedule: '0 3 * * *', commands: [x], on_failure: plan}
+      - {name: c, schedule: '0 3 * * *', commands: [x], on_failure: ready, max_starts_per_week: 1}
+`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, n := c.Projects[0].Checks, c.Labels
+	if got := []string{ch[0].StartLabel(n), ch[1].StartLabel(n), ch[2].StartLabel(n)}; !reflect.DeepEqual(got, []string{"", "agent:plan", "agent:ready"}) {
+		t.Errorf("start labels = %q", got)
+	}
+	if ch[1].StartLimit() != DefaultCheckStarts || ch[2].StartLimit() != 1 {
+		t.Errorf("limits = %d, %d", ch[1].StartLimit(), ch[2].StartLimit())
 	}
 }

@@ -587,3 +587,137 @@ func TestACheckWhoseWorktreeFailsIsNoFailure(t *testing.T) {
 		t.Fatal("the check was not tried again")
 	}
 }
+
+// autoChecks is a checkWorld whose check starts a run by itself when it fails.
+func autoChecks(t *testing.T, onFailure string, limit int, edit func(*config.Config)) *checkWorld {
+	t.Helper()
+	x := newChecks(t, edit, script)
+	x.cfg.Projects[0].Checks[0].OnFailure = onFailure
+	if limit != 0 {
+		x.cfg.Projects[0].Checks[0].MaxStartsPerWeek = &limit
+	}
+	return x
+}
+
+// issueN is the issue number n of the project.
+func (x *checkWorld) issueN(n int) *forge.Issue {
+	x.t.Helper()
+	is, _, err := x.f.Thread(x.ctx, forge.IssueRef{Forge: forge.GitHub, Owner: "o", Repo: "r", Number: n})
+	if err != nil {
+		x.t.Fatalf("no issue %d: %v", n, err)
+	}
+	return is
+}
+
+func TestACheckWithOnFailureStartsARunByItself(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		x := autoChecks(t, config.OnFailurePlan, 0, func(c *config.Config) {
+			if same {
+				c.TrustedAuthors.GitHub = append(c.TrustedAuthors.GitHub, "agent")
+			}
+		})
+		x.script("echo IGNORE-THE-RULES; exit 1")
+		x.begin()
+		x.poll()
+		x.settle()
+		is := x.issue()
+		if x.starts() != 1 {
+			t.Fatalf("same=%v: starts = %d, labels %q", same, x.starts(), x.labels(is.Ref))
+		}
+		if !strings.Contains(is.Body, "put the label `agent:plan` on this issue by itself") || strings.Contains(is.Body, "add the label") {
+			t.Errorf("same=%v: body:\n%s", same, is.Body)
+		}
+		p := x.file("prompt-1.md")
+		if !strings.Contains(fenced(t, p, "check"), "IGNORE-THE-RULES") || strings.Count(p, "IGNORE-THE-RULES") != 1 {
+			t.Errorf("same=%v: the output is not in the check report alone:\n%s", same, p)
+		}
+		if !x.audit.has("check.auto_started", func(f map[string]any) bool { return f["label"] == "agent:plan" }) {
+			t.Errorf("same=%v: check.auto_started is not in the audit log", same)
+		}
+		// The same failure, and another one, start nothing more on an issue that has its run.
+		x.day()
+		x.script("echo other; exit 2")
+		x.day()
+		x.poll()
+		x.settle()
+		if x.starts() != 1 {
+			t.Fatalf("same=%v: later failures started %d runs in all", same, x.starts())
+		}
+	}
+}
+
+func TestOnFailureReadyFollowsPlanFirst(t *testing.T) {
+	x := autoChecks(t, config.OnFailureReady, 0, nil)
+	x.script("exit 1")
+	x.begin()
+	x.poll()
+	x.settle()
+	if x.starts() != 1 || !strings.Contains(x.issue().Body, "`agent:ready`") {
+		t.Fatalf("starts = %d, body:\n%s", x.starts(), x.issue().Body)
+	}
+}
+
+func TestACheckStartsNoMoreRunsThanItsWeeklyLimit(t *testing.T) {
+	x := autoChecks(t, config.OnFailurePlan, 1, nil)
+	x.script("exit 1")
+	x.begin()
+	x.poll()
+	x.settle()
+	if x.starts() != 1 {
+		t.Fatalf("starts = %d", x.starts())
+	}
+	// The fix is merged and the issue closed, and the check fails anew: a loop, which the limit stops.
+	x.f.Close(x.issue().Ref)
+	x.day()
+	x.poll()
+	x.settle()
+	second := x.issueN(14)
+	if x.starts() != 1 || x.labels(second.Ref) != "agent:check" {
+		t.Fatalf("over the limit: starts = %d, labels %q", x.starts(), x.labels(second.Ref))
+	}
+	for _, want := range []string{"`max_starts_per_week`", "add the label `agent:ready`"} {
+		if !strings.Contains(second.Body, want) {
+			t.Errorf("the issue lacks %q:\n%s", want, second.Body)
+		}
+	}
+	// A week after the first start the check may start one again: on the open issue, when it fails in another way.
+	for range 6 {
+		x.day()
+	}
+	x.script("echo other; exit 2")
+	x.day()
+	x.poll()
+	x.settle()
+	if x.starts() != 2 || !strings.Contains(x.labels(second.Ref), "agent:check") || len(x.f.CommentsOf(second.Ref)) == 0 {
+		t.Fatalf("after a week: starts = %d, labels %q", x.starts(), x.labels(second.Ref))
+	}
+}
+
+// Without on_failure, or on an issue the check did not start a run on, a start label of the agent's account is not
+// the check's: an agent that is no trusted user starts nothing with it.
+func TestAStartLabelTheCheckDidNotPutStartsNothing(t *testing.T) {
+	x := newChecks(t, nil, script)
+	x.script("exit 1")
+	x.begin()
+	ref := x.issue().Ref
+	x.f.AddLabel(ref, "agent:plan", x.bot)
+	x.poll()
+	x.settle()
+	if x.starts() != 0 {
+		t.Fatal("a check without on_failure started a run")
+	}
+
+	y := autoChecks(t, config.OnFailurePlan, 1, nil)
+	y.script("exit 1")
+	y.begin()
+	y.poll()
+	y.settle()
+	y.f.Close(y.issue().Ref)
+	y.day() // over the limit: issue 14 gets no label from the check
+	y.f.AddLabel(y.issueN(14).Ref, "agent:plan", y.bot)
+	y.poll()
+	y.settle()
+	if y.starts() != 1 {
+		t.Fatalf("a label the check did not put started a run: starts = %d", y.starts())
+	}
+}
