@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "@/App";
 import { gateReason } from "@/lib/api";
 import { setLanguageChoice } from "@/lib/i18n";
+import { dismiss } from "@/lib/toast";
 
 type Answer = { status: number; body?: unknown };
 
@@ -125,23 +126,34 @@ function listing(gate_state: { running: boolean; stopped?: string } | undefined,
   answer({
     "GET /api/inbox": { status: 200, body: { items: [], errors: [], fetched_at: "", gate_state, gate_results } },
     "GET /api/instructions": { status: 200, body: { host: "desk", items: [] } },
-    "GET /api/projects": { status: 200, body: { host: "desk", projects: [] } },
+    "GET /api/projects": { status: 200, body: { host: "desk", enabled: false, items: [] } },
     ...more,
   });
 }
 
 describe("what the merge gate merged", () => {
-  it("is told once, with the change request, the level and the commit", async () => {
+  const listings = () => vi.mocked(fetch).mock.calls.filter(([input]) => input === "/api/inbox").length;
+
+  it("is told once, with the change request, the issue, the level and the commit", async () => {
     listing({ running: true }, {}, [result]);
     const first = at("/");
     const told = await screen.findByText("関門がPR #48をマージしました");
-    expect(told.closest("li")).toHaveTextContent("段階 auto、コミット abc1234");
+    expect(told.closest("li")).toHaveTextContent("o/r#12 GitHub、段階 auto、コミット abc1234");
     first.unmount();
-    // The next visit names the same merge: it is not told again.
+    dismiss();
+    // The next visit reads a listing that names the same merge: it is not told again.
+    const before = listings();
     at("/");
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(listings()).toBeGreaterThan(before));
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText("関門がPR #48をマージしました")).toBeNull();
+  });
+
+  it("tells a merge request as GitLab names it", async () => {
+    listing({ running: true }, {}, [{ ...result, ref: "gl:nas/tools/sb#7", number: 9 }]);
+    at("/");
+    const told = await screen.findByText("関門がMR !9をマージしました");
+    expect(told.closest("li")).toHaveTextContent("nas/tools/sb#7 GitLab");
   });
 
   it("is told in English when the language is English", async () => {
@@ -149,7 +161,7 @@ describe("what the merge gate merged", () => {
     listing({ running: true }, {}, [result]);
     at("/");
     const told = await screen.findByText("The merge gate merged PR #48");
-    expect(told.closest("li")).toHaveTextContent("Level auto, commit abc1234");
+    expect(told.closest("li")).toHaveTextContent("o/r#12 GitHub. Level auto, commit abc1234");
   });
 });
 
@@ -168,6 +180,10 @@ describe("the merge gate on the settings page", () => {
     await screen.findByText("関門を止めました");
     const post = vi.mocked(fetch).mock.calls.find(([input]) => input === "/api/gate/stop");
     expect(post?.[1]).toMatchObject({ method: "POST", headers: { "Content-Type": "application/json" } });
+    // The section says at once that the gate is stopped and how it is resumed, and has no way to resume it.
+    await waitFor(() => expect(section).toHaveTextContent("関門は止まっています。"));
+    expect(section).toHaveTextContent("switchboard inbox gate resume");
+    expect(within(section).queryByRole("button")).toBeNull();
   });
 
   it("backs out of the stop without sending anything", async () => {
@@ -178,6 +194,7 @@ describe("the merge gate on the settings page", () => {
     const dialog = await screen.findByRole("dialog", { name: "関門を止めますか？" });
     await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
     expect(vi.mocked(fetch).mock.calls.some(([input]) => input === "/api/gate/stop")).toBe(false);
+    expect(section).toHaveTextContent("関門は動いています。");
   });
 
   it("shows a stopped gate with the command that resumes it, and no way to resume it on the page", async () => {
@@ -229,6 +246,8 @@ describe("the merge gate on the settings page", () => {
     const dialog = await screen.findByRole("dialog", { name: "関門を止めますか？" });
     await userEvent.click(within(dialog).getByRole("button", { name: "止める" }));
     await screen.findByText("関門を止められませんでした");
+    expect(section).toHaveTextContent("関門は動いています。");
+    expect(within(section).getByRole("button", { name: "関門を止める" })).toBeEnabled();
   });
 });
 

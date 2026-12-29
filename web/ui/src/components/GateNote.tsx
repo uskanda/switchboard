@@ -8,22 +8,26 @@ const messages = defineMessages({
     /** level names the project's merge, with the word of the configuration after it. */
     level: { always: "任せる（always）", auto: "条件つき（auto）" } as Record<string, string>,
     hold: "マージしません",
-    merge: "条件がそろいました。マージします。",
+    merged: "関門がマージしました。",
+    /** forge labels what the forge answered when it refused the merge. */
+    forge: "フォージの答え",
     sep: "：",
   },
   en: {
     label: "Merge gate",
     level: { always: "Entrusted (always)", auto: "Conditional (auto)" },
     hold: "Not merging",
-    merge: "Every condition is met. Merging.",
+    merged: "The gate merged it.",
+    forge: "The forge answered",
     sep: ": ",
   },
 });
 
 /**
  * GateNote says what the merge gate decided on the change request of a done issue (ADR-089): the level of the
- * project's merge, and why the gate does not merge, in a sentence. It takes nothing away: a person may merge whatever
- * the gate says.
+ * project's merge, and that the gate merged it or why it does not, in a sentence. When the forge refused the merge,
+ * what the forge answered follows, labelled as the forge's. It takes nothing away: a person may merge whatever the
+ * gate says.
  */
 export function GateNote({ gate }: { gate: Gate }) {
   const t = useMessages(messages);
@@ -37,12 +41,22 @@ export function GateNote({ gate }: { gate: Gate }) {
         {level}
       </span>{" "}
       {gate.verdict === "merge" ? (
-        t.merge
+        t.merged
       ) : (
         <>
           {t.hold}
           {t.sep}
           {gateReason(lang, gate.reason)}
+          {gate.detail && (
+            <>
+              {" "}
+              <span className="break-words">
+                {t.forge}
+                {t.sep}
+                {gate.detail}
+              </span>
+            </>
+          )}
         </>
       )}
     </p>

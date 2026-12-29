@@ -3,6 +3,7 @@ import { IssueRef } from "@/components/IssueRef";
 import { ApiError, getInbox, type Inbox } from "@/lib/api";
 import { loggedOut } from "@/lib/auth";
 import { useAutoMergeResults } from "@/lib/autoMergeResults";
+import { useGateResults } from "@/lib/gateResults";
 import { currentLang, defineMessages, errorText, useLang, type Lang } from "@/lib/i18n";
 import { common } from "@/lib/i18n/common";
 import { baseOf, loadMarks, overlay, pendingTimeout, saveMarks, settle, type Draft, type Mark, type PendingKind, type ViewItem } from "@/lib/pending";
@@ -134,6 +135,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
 
   const pending = usePending(state.inbox);
   useAutoMergeResults(state.inbox);
+  useGateResults(state.inbox);
   const lang = useLang();
   const value = useMemo(() => {
     const { failure: why, ...feed } = state;

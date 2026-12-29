@@ -100,22 +100,31 @@ func Read(d state.Dir) ([]Record, error) {
 	return out, nil
 }
 
-// Verdicts returns one record for each commit of each change request, in the order of those records: the first that
-// says merge, since a gate that merges would have merged the commit then, whatever it found later; otherwise the
-// last, the reason the gate ended on.
+// Verdicts returns one record for each commit of each change request, in the order of those records: the merge the
+// gate made of it, if it made one; otherwise the first that says merge, since a gate that merges would have merged
+// the commit then, whatever it found later; otherwise the last, the reason the gate ended on.
 func Verdicts(records []Record) []Record {
 	type key struct {
 		ref, sha string
 		cr       int
 	}
-	last, merged := map[key]int{}, map[key]bool{}
+	// rank orders what a commit's record says: a hold, a merge the gate would make, a merge it made.
+	rank := func(r Record) int {
+		switch {
+		case r.Verdict == Merge && r.Merged:
+			return 2
+		case r.Verdict == Merge:
+			return 1
+		}
+		return 0
+	}
+	last, best := map[key]int{}, map[key]int{}
 	for i, r := range records {
 		k := key{r.Ref, r.SHA, r.CR}
-		if merged[k] {
-			continue
+		// A later hold replaces a hold; nothing replaces a merge but the merge the gate then made.
+		if n := rank(r); n > best[k] || (n == 0 && best[k] == 0) {
+			last[k], best[k] = i, n
 		}
-		last[k] = i
-		merged[k] = r.Verdict == Merge
 	}
 	var out []Record
 	for i, r := range records {

@@ -1,5 +1,6 @@
 import { PermissionsSection } from "@/components/PermissionGrants";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { GateSection } from "@/components/GateSection";
 import { IssueRef } from "@/components/IssueRef";
 import { Loading } from "@/components/Loading";
 import { ProjectsSection } from "@/components/ProjectsSection";
@@ -279,8 +280,9 @@ function DisplaySection() {
 
 /**
  * SettingsPage, headed 設定 (Settings), shows everyone the display section first, then, to an admin or with the login
- * off, lists and adds the projects, and edits the additional instructions, global and per project: those the plan runs
- * get, those the runs that write files get, then those only the runs that implement an issue get.
+ * off, the merge gate (when a project is one it covers), lists and adds the projects, and edits the additional
+ * instructions, global and per project: those the plan runs get, those the runs that write files get, then those only
+ * the runs that implement an issue get.
  * Nothing is read until the login state is known. Someone logged in who is not an admin is told under the display
  * section that only an admin may change the projects and the instructions, and nothing is read (issue #175). A read
  * that works drops the error of the last one.
@@ -311,6 +313,7 @@ export function SettingsPage() {
   else
     rest = (
       <>
+        <GateSection />
         <ProjectsSection onAdded={load} />
         {error && <Alert>{failure(t, error.cause)}</Alert>}
         {!data && !error && <Loading />}
