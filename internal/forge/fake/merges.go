@@ -103,6 +103,12 @@ func (f *Forge) Merges() int {
 // MergedCommit implements forge.MergeRecords. FailMergedCommit, when set, is returned instead.
 func (f *Forge) MergedCommit(_ context.Context, owner, repo string, number int) (string, error) {
 	f.mu.Lock()
+	hook := f.OnMergedCommit
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.FailMergedCommit != nil {
 		return "", f.FailMergedCommit

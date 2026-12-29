@@ -531,3 +531,111 @@ func TestAStopTakesEffectAtTheNextListing(t *testing.T) {
 		t.Fatalf("merged %v, %+v, want a hold for stopped", w.merged(9), g)
 	}
 }
+
+// The forge merged, the answer was lost, and the forge could not be asked at once. The gate asks again and keeps the
+// merge as its own once the forge says so, also when the merge closed the issue and took it off the listing.
+func TestAMergeThatCouldNotBeLookedUpIsKeptOnceTheForgeAnswers(t *testing.T) {
+	w := withMergingGate(t, config.MergeAlways)
+	w.gh.FailAfterMerge = errors.New("read: connection reset by peer")
+	w.gh.FailMergedCommit = errors.New("503")
+	w.round(t)
+	if g := w.gate(t); !w.merged(9) || g.Verdict != inboxapi.GateHold || g.Reason != gate.Unreadable {
+		t.Fatalf("merged %v, %+v, want a hold for unreadable", w.merged(9), g)
+	}
+	if st, _ := w.store.Read(); len(st.Merges) != 0 {
+		t.Fatalf("state = %+v, want no merge yet", st.Merges)
+	}
+	w.gh.Close(ref50)
+	w.gh.FailMergedCommit = nil
+	w.now = w.now.Add(time.Minute)
+	w.round(t)
+	st, _ := w.store.Read()
+	if len(st.Merges) != 1 || st.Merges[0].Ref != "gh:o/r#50" || st.Merges[0].CR != 9 || st.Merges[0].SHA != "abc" || st.Merges[0].Landed != "m2" {
+		t.Fatalf("state = %+v, want the merge of pull request 9", st.Merges)
+	}
+	if c, _ := w.gh.ChangeState("o", "r", 9); len(c.Notes) != 1 || len(w.push.all()) != 1 || len(w.events("gate.merged")) != 1 {
+		t.Fatalf("%d note(s), %d notification(s), %d gate.merged event(s), want 1 each", len(c.Notes), len(w.push.all()), len(w.events("gate.merged")))
+	}
+	// It is asked once: a later listing writes nothing more.
+	w.now = w.now.Add(time.Minute)
+	w.round(t)
+	if c, _ := w.gh.ChangeState("o", "r", 9); len(c.Notes) != 1 || len(w.push.all()) != 1 {
+		t.Fatalf("%d note(s), %d notification(s) after another listing, want 1 each", len(c.Notes), len(w.push.all()))
+	}
+}
+
+// While the gate does not know whether its merge went through, it merges nothing else in the project.
+func TestAMergeNotYetLookedUpHoldsTheProject(t *testing.T) {
+	w := withMergingGate(t, config.MergeAlways)
+	w.gh.FailAfterMerge = errors.New("read: connection reset by peer")
+	w.gh.FailMergedCommit = errors.New("503")
+	w.round(t)
+	w.alsoDone(51, 10, "def", "m3")
+	w.now = w.now.Add(time.Second)
+	w.round(t)
+	if w.merged(10) {
+		t.Fatal("the gate merged another change while it did not know what became of its merge")
+	}
+	if g := w.gateOfRef(t, "gh:o/r#51"); g.Reason != gate.BasePending {
+		t.Fatalf("gh:o/r#51: %+v, want a hold for base_pending", g)
+	}
+}
+
+// A verdict to merge the gate does not act on is judged again after a while, as any verdict is: what it rests on may
+// have changed on the forge without a change of the issue.
+func TestAChangeTheGateWouldMergeIsJudgedAgainAfterAWhile(t *testing.T) {
+	w := withGate(t, config.MergeAuto)
+	w.round(t)
+	if g := w.gate(t); g.Reason != gate.Observe {
+		t.Fatalf("gate = %+v, want a hold for observe", g)
+	}
+	// The pull request is given another base on the forge, which leaves the issue as it was.
+	w.gh.SetChange("o", "r", 9, fake.Change{Head: "abc", Base: "release"})
+	for i := 0; i < 15; i++ {
+		w.now = w.now.Add(time.Minute)
+		w.round(t)
+	}
+	if g := w.gate(t); g.Reason != gate.WrongBase {
+		t.Fatalf("15 listings and minutes later: %+v, want a hold for %s", g, gate.WrongBase)
+	}
+}
+
+// The merge is kept in the state directory before the gate reads anything more: a forge that does not name the commit
+// on the base branch costs the gate that commit, not the merge.
+func TestTheMergeIsKeptBeforeTheCommitOnTheBaseBranchIsRead(t *testing.T) {
+	w := withMergingGate(t, config.MergeAlways)
+	var kept []gatestate.Merge
+	w.gh.OnMergedCommit = func() {
+		st, _ := w.store.Read()
+		kept = st.Merges
+	}
+	w.round(t)
+	if len(kept) != 1 || kept[0].CR != 9 || kept[0].Landed != "" {
+		t.Fatalf("state when the forge was asked for the commit = %+v, want the merge without its commit", kept)
+	}
+	if st, _ := w.store.Read(); len(st.Merges) != 1 || st.Merges[0].Landed != "m2" {
+		t.Fatalf("state = %+v, want the commit m2 filled in", st.Merges)
+	}
+}
+
+// A merge by fast-forward puts the change request's own commit on the base branch. Its checks are those the change
+// request already passed, so the gate waits ten minutes for the base branch's own before it merges the next change.
+func TestAFastForwardMergeIsWaitedOnForTenMinutes(t *testing.T) {
+	w := withMergingGate(t, config.MergeAlways)
+	w.gh.SetChange("o", "r", 9, fake.Change{Head: "abc", Base: "main", Lands: "abc"})
+	w.round(t)
+	if !w.merged(9) {
+		t.Fatalf("gate = %+v, want merged", w.gate(t))
+	}
+	w.alsoDone(51, 10, "def", "def")
+	w.now = w.now.Add(time.Minute)
+	w.round(t)
+	if g := w.gateOfRef(t, "gh:o/r#51"); w.merged(10) || g.Reason != gate.BasePending {
+		t.Fatalf("a minute later: merged %v, %+v, want a hold for base_pending", w.merged(10), g)
+	}
+	w.now = w.now.Add(GateBaseWait)
+	w.round(t)
+	if !w.merged(10) {
+		t.Fatalf("after GateBaseWait: %+v, want merged", w.gateOfRef(t, "gh:o/r#51"))
+	}
+}

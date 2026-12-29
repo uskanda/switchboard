@@ -235,3 +235,25 @@ func TestTheGateCommandsAreListedAndTakeNoArguments(t *testing.T) {
 		}
 	}
 }
+
+// The stop does not read the configuration file: a running service keeps the configuration it started with and goes
+// on merging, so the gate must be stoppable while the file does not load.
+func TestTheGateIsStoppedWithAConfigurationThatDoesNotLoad(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nprojects: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := gatestate.Open(state.Dir{Path: state.DefaultDir()})
+	var out, errOut bytes.Buffer
+	if code := cli.Run([]string{"inbox", "gate", "stop", "--config", path}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "the merge gate is stopped") {
+		t.Fatalf("stop: exit code %d\n%s%s", code, out.String(), errOut.String())
+	}
+	if st, err := store.Read(); err != nil || st.Stopped == nil {
+		t.Fatalf("after the stop: %+v, %v", st, err)
+	}
+	out.Reset()
+	if code := cli.Run([]string{"inbox", "gate", "resume", "--config", path}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "the merge gate runs again") {
+		t.Fatalf("resume: exit code %d\n%s%s", code, out.String(), errOut.String())
+	}
+}
