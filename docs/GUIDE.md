@@ -1037,7 +1037,7 @@ Once every condition is met, the gate merges the PR/MR at the commit of the done
 
 The gate holds its merges back in three ways.
 
-- It merges one change at a time in one project. After a merge, it waits for all the CI of the commit that landed on the base branch before the next merge in that project (reason `base_pending`). When no CI appears at all, it goes on after 10 minutes. When the CI of the base branch ends in a failure, the next change goes to a person with the reason `base_red`
+- It merges one change at a time in one project. After a merge, it waits for all the CI of the commit that landed on the base branch before the next merge in that project (reason `base_pending`). When no CI appears at all, it goes on after 10 minutes. In a repository that merges by fast-forward, it waits 10 minutes after each merge. When the CI of the base branch ends in a failure, the next change goes to a person with the reason `base_red`
 - It merges at most `inbox.merge_gate.max_per_day` change requests (10 by default) in one project within 24 hours (reason `daily_limit`). Merges a person pressed are not counted
 - When the forge refuses the merge, it shows the reason `refused` with the forge's answer. It tries again after 10 minutes, or when the issue changes
 
@@ -1067,7 +1067,7 @@ Where the owner of the inbox token may pass the protection rules of a branch, th
 
 #### Stopping the gate
 
-You can stop the gate in two ways: the "Stop the gate" button on the settings page of the web inbox, and `switchboard inbox gate stop` on the host of the inbox service. Once stopped, the gate neither judges nor merges, in any project. A running inbox service reads the stop before its next merge. The stop is kept in `inbox/gate.json` in the state directory and survives a restart of the inbox service. A person's merge works as before while the gate is stopped.
+You can stop the gate in two ways: the "Stop the gate" button on the settings page of the web inbox, and `switchboard inbox gate stop` on the host of the inbox service. Only an admin sees the button. The command does not read the configuration file, so it works while that file has an error. Once stopped, the gate neither judges nor merges, in any project. A running inbox service reads the stop before its next merge. The stop is kept in `inbox/gate.json` in the state directory and survives a restart of the inbox service. A person's merge works as before while the gate is stopped.
 
 Only `switchboard inbox gate resume`, on the host of the inbox service, starts the gate again. The web inbox and the API have no way to resume it, so that a web inbox someone took over cannot widen what the gate does.
 

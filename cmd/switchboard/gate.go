@@ -124,14 +124,20 @@ func gateResume(w io.Writer, d state.Dir) error {
 	return nil
 }
 
-// inboxGateSwitch runs switchboard inbox gate stop or resume.
+// inboxGateSwitch runs switchboard inbox gate stop or resume. Neither reads the configuration file: a running inbox
+// service keeps the configuration it started with, so the gate must be stoppable while the file does not load.
+// --config is taken, as every command takes it, and not read.
 func inboxGateSwitch(name string, change func(io.Writer, state.Dir) error) func(args []string, stdout, stderr io.Writer) int {
 	return func(args []string, stdout, stderr io.Writer) int {
-		_, fs, code := parse("inbox gate "+name, args, stderr, nil)
-		if code >= 0 {
-			return code
+		fs := flag.NewFlagSet("switchboard inbox gate "+name, flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		fs.String("config", config.DefaultPath(), "configuration file (not read: this command writes the state directory only)")
+		if err := parseInterspersed(fs, args); errors.Is(err, flag.ErrHelp) {
+			return 0
+		} else if err != nil {
+			return 2
 		} else if fs.NArg() != 0 {
-			fmt.Fprintf(stderr, "usage: switchboard inbox gate %s [--config FILE]\n", name)
+			fmt.Fprintf(stderr, "usage: switchboard inbox gate %s\n", name)
 			return 2
 		}
 		d, err := stateDir()

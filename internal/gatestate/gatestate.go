@@ -173,6 +173,17 @@ func (s *Store) AddMerge(m Merge) error {
 	return s.update(false, func(st *State) { st.Merges = append(st.Merges, m) })
 }
 
+// SetLanded keeps landed as the commit the merge m put on the base branch.
+func (s *Store) SetLanded(m Merge, landed string) error {
+	return s.update(false, func(st *State) {
+		for i := range st.Merges {
+			if x := &st.Merges[i]; x.Ref == m.Ref && x.CR == m.CR && x.SHA == m.SHA && x.At.Equal(m.At) {
+				x.Landed = landed
+			}
+		}
+	})
+}
+
 // Settle marks the merge m as no longer waited on, now.
 func (s *Store) Settle(m Merge) error {
 	return s.update(false, func(st *State) {

@@ -67,7 +67,7 @@ type Forge struct {
 	FailNote         error
 	// OnMergedCommit, when set, is called at the start of every MergedCommit call, without the lock.
 	OnMergedCommit func()
-	mergeCalls       int
+	mergeCalls     int
 	// FailHead, when set, is returned by every ChangeRequestHead call.
 	FailHead error
 	changes  map[string]*Change // change requests by changeKey, for MergeChangeRequest

@@ -34,6 +34,9 @@ const GateBaseWait = 10 * time.Minute
 // GateResultsFor is how long a listing shows what the gate merged.
 const GateResultsFor = 24 * time.Hour
 
+// GateAskFor is how long the gate goes on asking a forge what became of a merge whose answer it did not get.
+const GateAskFor = time.Hour
+
 // NotJudged is the reason on a done issue the gate has not judged yet: the service just started, or the forge could
 // not be read.
 const NotJudged = "not_judged"
@@ -85,6 +88,7 @@ type Gate struct {
 
 	mu        sync.Mutex
 	verdicts  map[string]gateVerdict    // by issue ref
+	attempts  map[string]*gateAttempt   // by issue ref: the merges whose answers were lost
 	logged    map[string]gatelog.Record // the last record written for each issue
 	limited   map[string]time.Time      // forge kind -> when its rate limit ends
 	run       context.Context           // RunGate's, while it runs
@@ -115,7 +119,20 @@ type gateOutcome struct {
 	j      *inbox.GateJudgment
 	held   string
 	merged bool
+	kept   bool  // j is the verdict kept from an earlier round: no forge was read for it in this one
 	err    error // the judgment before the merge failed; j is then nil
+}
+
+// gateAttempt is a merge the gate asked a forge for and got no answer to: the forge may have merged all the same.
+// Until the forge says what became of it, the gate does nothing else with the issue and merges nothing in its
+// project.
+type gateAttempt struct {
+	ref     forge.IssueRef
+	title   string
+	stamp   string
+	j       *inbox.GateJudgment
+	at      time.Time // when the gate asked for the merge
+	checked time.Time // when the forge was last asked what became of it
 }
 
 // perDay is the daily cap of merges in one project.
@@ -211,6 +228,7 @@ func (g *Gate) init() {
 		g.listings = make(chan *inboxapi.Inbox, 1)
 		g.reads = inbox.NewGateReads()
 		g.verdicts = map[string]gateVerdict{}
+		g.attempts = map[string]*gateAttempt{}
 		g.logged = map[string]gatelog.Record{}
 		g.limited = map[string]time.Time{}
 	})
@@ -308,7 +326,9 @@ var eachRound = map[string]bool{gate.CIPending: true, gate.Computing: true, gate
 // gateRounds is what one round keeps of the projects it went through.
 type gateRounds struct {
 	pending map[string]bool // project -> the gate still waits on a merge it made there
-	merged  map[string]bool // project -> the gate merged there in this round
+	// merged is, by project, that the gate merged there in this round, or does not know yet whether a merge it
+	// asked for there went through.
+	merged map[string]bool
 }
 
 // gateRound judges the done issues of in that are due: those not judged yet, those the listing shows changed, those
@@ -321,21 +341,26 @@ func (s *Server) gateRound(ctx context.Context, in *inboxapi.Inbox) {
 		return
 	}
 	g.init()
-	st, stopped := s.gateState()
-	if stopped != "" {
-		return
-	}
 	rs := &gateRounds{pending: map[string]bool{}, merged: map[string]bool{}}
 	ctx, cancel := context.WithTimeout(ctx, GateRoundTimeout)
 	defer cancel()
-	g.reads.NewRound()
 	now := s.now()
+	// Before anything else, and also while the gate is stopped: a merge the forge made is kept, whatever came after.
+	asked := s.gateAttempts(ctx, gj, rs, now)
+	st, stopped := s.gateState()
+	if stopped != "" {
+		if asked {
+			s.listingChanged()
+		}
+		return
+	}
+	g.reads.NewRound()
 	recheck := g.Recheck
 	if recheck <= 0 {
 		recheck = GateRecheck
 	}
 	listed := map[string]bool{}
-	whole, changed := len(in.Errors) == 0, false
+	whole, changed := len(in.Errors) == 0, asked
 	for _, it := range in.Items {
 		if it.State != inbox.Done {
 			continue
@@ -365,7 +390,11 @@ func (s *Server) gateRound(ctx context.Context, in *inboxapi.Inbox) {
 		g.mu.Lock()
 		v, judged := g.verdicts[it.Ref]
 		until := g.limited[ref.Kind()]
+		_, asking := g.attempts[it.Ref]
 		g.mu.Unlock()
+		if asking {
+			continue // the gate asked for its merge and does not know what became of it
+		}
 		if now.Before(until) {
 			continue // the forge's rate limit is used up: nothing is read until it resets
 		}
@@ -378,12 +407,15 @@ func (s *Server) gateRound(ctx context.Context, in *inboxapi.Inbox) {
 			cancel()
 		case v.merge && !v.merged && v.held != gate.Unreadable:
 			// A verdict to merge the gate did not act on: what held it may have ended.
-			out.j = &inbox.GateJudgment{Level: v.level, Merge: true, CR: v.cr, SHA: v.sha}
+			out.j, out.kept = &inbox.GateJudgment{Level: v.level, Merge: true, CR: v.cr, SHA: v.sha}, true
 		default:
 			continue
 		}
 		if out.err == nil && out.j.Merge {
-			out = s.gateAct(ctx, gj, rs, it, ref, src, out.j, level, now)
+			acted := s.gateAct(ctx, gj, rs, it, ref, src, out.j, level, now)
+			// Held without a look at the forge, the kept verdict is as old as it was.
+			acted.kept = out.kept && acted.j == out.j
+			out = acted
 		}
 		var rl *forge.RateLimitError
 		switch err := out.err; {
@@ -457,15 +489,18 @@ func (s *Server) gateAct(ctx context.Context, gj GateJudger, rs *gateRounds, it 
 	case err != nil && mj == nil:
 		return gateOutcome{err: err}
 	case err != nil:
-		// The forge did not answer the merge, and may have merged all the same: it is asked whether it did.
+		// The forge did not answer the merge, and may have merged all the same: it is asked whether it did. The
+		// time given to the merge may be what ran out, so the question gets its own.
 		s.logf("gate: merge of %s: %v", it.Ref, err)
+		a := &gateAttempt{ref: ref, title: it.Title, stamp: stampOf(it), j: mj, at: now, checked: now}
 		merged := false
-		if rec := g.Records[ref.Kind()]; rec != nil {
-			var lerr error
-			landed, lerr = rec.MergedCommit(c, ref.Owner, ref.Repo, mj.CR)
-			merged = lerr == nil
-		}
-		if !merged {
+		if landed, merged, _ = s.gateAsk(ctx, it.Ref, a); !merged {
+			// Not merged as far as the forge says now, or it did not say: a merge it is still making shows later. The
+			// gate asks again before it does anything else with the issue or merges in its project.
+			g.mu.Lock()
+			g.attempts[it.Ref] = a
+			g.mu.Unlock()
+			rs.merged[project] = true
 			mj.Unread = true
 			return gateOutcome{j: mj, held: gate.Unreadable}
 		}
@@ -474,8 +509,71 @@ func (s *Server) gateAct(ctx context.Context, gj GateJudger, rs *gateRounds, it 
 		return gateOutcome{j: mj} // held after all: the reads made afresh say so, or the forge refused
 	}
 	rs.merged[project] = true
-	s.gateMerged(ctx, gj, it, ref, mj, landed, now)
+	s.gateMerged(ctx, gj, it.Ref, it.Title, ref, mj, landed, now)
 	return gateOutcome{j: mj, merged: true}
+}
+
+// gateAsk asks the forge what became of the merge a asked for, of the issue named refText: whether the change
+// request is merged, with the commit that put on its base branch, and whether the forge said at all.
+func (s *Server) gateAsk(ctx context.Context, refText string, a *gateAttempt) (landed string, merged, known bool) {
+	rec := s.Gate.Records[a.ref.Kind()]
+	if rec == nil {
+		return "", false, false
+	}
+	c, cancel := context.WithTimeout(ctx, FetchTimeout)
+	defer cancel()
+	landed, err := rec.MergedCommit(c, a.ref.Owner, a.ref.Repo, a.j.CR)
+	switch {
+	case err == nil:
+		return landed, true, true
+	case errors.Is(err, forge.ErrNotMerged):
+		return "", false, true
+	}
+	s.logf("gate: what became of the merge of %s: %v", refText, err)
+	return "", false, false
+}
+
+// gateAttempts asks the forges what became of the merges whose answers were lost, each after GateRetry. One the
+// forge made is kept as the gate's merge, with its record and its notification, also when the issue left the
+// listing. One it did not make is forgotten, and the issue is judged again. While a forge does not say, for at most
+// GateAskFor, the gate merges nothing else in the project. It reports whether a merge was kept.
+func (s *Server) gateAttempts(ctx context.Context, gj GateJudger, rs *gateRounds, now time.Time) (kept bool) {
+	g := s.Gate
+	g.mu.Lock()
+	open := make(map[string]gateAttempt, len(g.attempts))
+	for ref, a := range g.attempts {
+		open[ref] = *a
+	}
+	g.mu.Unlock()
+	for refText, a := range open {
+		project := gatestate.ProjectOf(refText)
+		if now.Sub(a.checked) < GateRetry {
+			rs.merged[project] = true
+			continue
+		}
+		landed, merged, known := s.gateAsk(ctx, refText, &a)
+		switch {
+		case merged:
+			a.j.Merged = true
+			s.gateMerged(ctx, gj, refText, a.title, a.ref, a.j, landed, a.at)
+			s.gateKeep(refText, a.stamp, gateOutcome{j: a.j, merged: true}, now)
+			rs.merged[project], kept = true, true
+		case !known && now.Sub(a.at) < GateAskFor:
+			g.mu.Lock()
+			if p := g.attempts[refText]; p != nil {
+				p.checked = now
+			}
+			g.mu.Unlock()
+			rs.merged[project] = true
+			continue
+		case !known:
+			s.logf("gate: the forge did not say within %s what became of the merge of %s: the gate keeps no merge of it", GateAskFor, refText)
+		}
+		g.mu.Lock()
+		delete(g.attempts, refText)
+		g.mu.Unlock()
+	}
+	return kept
 }
 
 // gatePending reports whether the gate still waits on a merge it made in project: the CI of what the merge put on
@@ -508,6 +606,11 @@ func (s *Server) gateSettled(ctx context.Context, ref forge.IssueRef, m gatestat
 	if m.Landed == "" || ci == nil {
 		return waited
 	}
+	if m.Landed == m.SHA && !waited {
+		// A merge by fast-forward: the commit on the base branch is the change request's own, and the checks it
+		// shows at first are those the change request passed. The base branch's own are given time to show.
+		return false
+	}
 	c, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	checks, err := ci.CommitChecks(c, ref.Owner, ref.Repo, m.Landed)
@@ -532,46 +635,57 @@ func (s *Server) gateSettled(ctx context.Context, ref forge.IssueRef, m gatestat
 	return true
 }
 
-// gateMerged does what follows a merge the gate made of the change request of it: it keeps the merge in the state
-// directory with the commit it put on the base branch, writes the record on the change request, and tells the
-// devices. None of them undoes the merge when it fails.
-func (s *Server) gateMerged(ctx context.Context, gj GateJudger, it inboxapi.Item, ref forge.IssueRef, j *inbox.GateJudgment, landed string, now time.Time) {
+// gateMerged does what follows a merge the gate made at at of the change request of the issue named refText, titled
+// title: it keeps the merge in the state directory, adds the commit the merge put on the base branch (landed, or as
+// the forge names it), writes the record on the change request, and tells the devices. None of them undoes the merge
+// when it fails.
+func (s *Server) gateMerged(ctx context.Context, gj GateJudger, refText, title string, ref forge.IssueRef, j *inbox.GateJudgment, landed string, at time.Time) {
 	g := s.Gate
 	rec := g.Records[ref.Kind()]
 	c, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
+	// The merge is kept before anything more is read: a service that ends here still counts it and waits for it.
+	m := gatestate.Merge{Ref: refText, CR: j.CR, SHA: j.SHA, Landed: landed, Level: string(j.Level), At: at}
+	kept := true
+	if err := g.State.AddMerge(m); err != nil {
+		// Without it the gate can neither count this merge nor wait for it: it merges nothing more.
+		s.logf("gate: keep the merge of %s: %v", refText, err)
+		g.mu.Lock()
+		g.broken = true
+		g.mu.Unlock()
+		kept = false
+	}
 	if landed == "" && rec != nil {
 		var err error
 		if landed, err = rec.MergedCommit(c, ref.Owner, ref.Repo, j.CR); err != nil {
-			s.logf("gate: the commit the merge of %s put on %s: %v", it.Ref, j.Base, err)
+			s.logf("gate: the commit the merge of %s put on %s: %v", refText, j.Base, err)
 		}
 	}
 	if ci := s.CI[ref.Kind()]; landed == "" && ci != nil && j.Base != "" {
 		// The forge names no commit: the head of the base branch stands in. A later commit's CI covers the merge too.
 		var err error
 		if landed, err = ci.BranchHead(c, ref.Owner, ref.Repo, j.Base); err != nil {
-			s.logf("gate: the head of %s after the merge of %s: %v", j.Base, it.Ref, err)
+			s.logf("gate: the head of %s after the merge of %s: %v", j.Base, refText, err)
 		}
 	}
-	if err := g.State.AddMerge(gatestate.Merge{Ref: it.Ref, CR: j.CR, SHA: j.SHA, Landed: landed, Level: string(j.Level), At: now}); err != nil {
-		// Without it the gate can neither count this merge nor wait for it: it merges nothing more.
-		s.logf("gate: keep the merge of %s: %v", it.Ref, err)
-		g.mu.Lock()
-		g.broken = true
-		g.mu.Unlock()
+	if kept && landed != m.Landed {
+		// Without the commit, the merge is waited on for GateBaseWait.
+		if err := g.State.SetLanded(m, landed); err != nil {
+			s.logf("gate: keep the commit the merge of %s put on %s: %v", refText, j.Base, err)
+		}
 	}
 	var err error = forge.ErrNotFound
 	if rec != nil {
-		err = rec.NoteChangeRequest(c, ref.Owner, ref.Repo, j.CR, gj.GateNote(ref, j, now))
+		err = rec.NoteChangeRequest(c, ref.Owner, ref.Repo, j.CR, gj.GateNote(ref, j, at))
 	}
 	if err != nil {
-		s.logf("gate: the record on the change request of %s: %v", it.Ref, err)
+		s.logf("gate: the record on the change request of %s: %v", refText, err)
 		if s.Audit != nil {
-			s.Audit.Log("gate.comment_failed", map[string]any{"issue": it.Ref, "cr": j.CR, "sha": j.SHA, "level": string(j.Level)})
+			s.Audit.Log("gate.comment_failed", map[string]any{"issue": refText, "cr": j.CR, "sha": j.SHA, "level": string(j.Level)})
 		}
 	}
 	if s.GateNotify != nil {
-		s.GateNotify.GateMerged(c, inboxapi.GateResult{Ref: it.Ref, Number: j.CR, SHA: j.SHA, Level: string(j.Level), At: now}, it.Title)
+		s.GateNotify.GateMerged(c, inboxapi.GateResult{Ref: refText, Number: j.CR, SHA: j.SHA, Level: string(j.Level), At: at}, title)
 	}
 }
 
@@ -603,6 +717,10 @@ func (s *Server) gateKeep(ref, stamp string, out gateOutcome, now time.Time) boo
 		old.held == v.held && old.detail == v.detail && old.merged == v.merged
 	if same {
 		v.at = old.at
+	}
+	if out.kept && had {
+		// No forge was read for it: it is due again as if this round had not been.
+		v.checked = old.checked
 	}
 	g.verdicts[ref] = v
 	last, wrote := g.logged[ref]
@@ -712,6 +830,9 @@ func (s *Server) withGate(out *inboxapi.Inbox) {
 // resumed on the host (switchboard inbox gate resume). The API has no way back. Stopping a gate that is stopped is
 // no error.
 func (s *Server) gateStop(w http.ResponseWriter, r *http.Request) {
+	if !s.adminOnly(w, r) {
+		return
+	}
 	ran, err := s.Gate.State.Stop()
 	if err != nil {
 		s.logf("gate: stop: %v", err)
