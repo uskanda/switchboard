@@ -54,6 +54,9 @@ type checkRecord struct {
 	Ended   time.Time `json:"ended,omitzero"`
 	Result  string    `json:"result,omitempty"` // marker.CheckFailed or marker.CheckPassed
 	Issue   int       `json:"issue,omitempty"`  // the last issue the check wrote to
+	// Settled is the issue the agent closed, or left open for its run, when the check passed; it does not close that one
+	// while the check goes on passing.
+	Settled int `json:"settled,omitempty"`
 	// Output is the end of the output of the last failure, for the run that fixes it; empty once the check passed.
 	Output string `json:"output,omitempty"`
 	// Report, when set, is a result not written to the forge yet; each poll tries again.
@@ -363,7 +366,8 @@ func (a *Agent) reportCheck(ctx context.Context, p config.Project, name string) 
 }
 
 // writeCheck opens the check's issue when it failed and none is open, comments when it fails in another way than last
-// time or passes again, and otherwise writes nothing. It notifies what it writes.
+// time or passes again, and otherwise writes nothing. It notifies what it writes. An issue of a check that passes it
+// closes, unless a run was started on it (ADR-087).
 func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, rec *checkRecord) error {
 	res, f := rec.Report, a.routeOf(p).Forge
 	is, last, err := a.checkIssue(ctx, p, name, rec.Issue)
@@ -373,6 +377,7 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 	if is != nil {
 		rec.Issue = is.Ref.Number
 		if last.Run == res.Run {
+			a.closeCheck(ctx, p, name, is, rec)
 			return nil // written before the record was
 		}
 	}
@@ -402,11 +407,14 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 		ref, url, rec.Issue = s.Ref, s.URL, s.Ref.Number
 		a.Audit.Log("check.issue_opened", map[string]any{"issue": ref.String(), "check": name, "run": res.Run})
 	case m.Reason == last.Reason && m.Digest == last.Digest:
+		// Nothing new to say. An issue left open after the check passed is closed here: one from before the agent
+		// closed them, or one whose close failed.
+		a.closeCheck(ctx, p, name, is, rec)
 		return nil
 	default:
-		text := fmt.Sprintf(a.msg.checkPassed, name, short(res.Commit))
-		if res.Failed {
-			text = a.checkText(p, res)
+		text := a.checkText(p, res)
+		if !res.Failed {
+			text = fmt.Sprintf(a.msg.checkPassed, name, short(res.Commit)) + " " + a.passedNote(is)
 		}
 		a.checkComment(is.Ref, res.Run, "comment.md", text)
 		c, err := f.PostComment(ctx, is.Ref, text+"\n\n"+m.Format()+"\n")
@@ -424,7 +432,58 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 			a.logf("%s: the notification could not be sent: %v", ref, err)
 		}
 	}
+	if is != nil {
+		a.closeCheck(ctx, p, name, is, rec)
+	}
 	return nil
+}
+
+// started reports whether a run was started on the issue: it carries a state label. Its plan, question or change
+// request is for the person who asked for the run to settle.
+func (a *Agent) started(is *forge.Issue) bool {
+	return labels.StateOf(is.Labels, a.Config.Labels) != ""
+}
+
+// passedNote is what the comment of a check that passes again says of the issue: that the agent closes it, or why not.
+func (a *Agent) passedNote(is *forge.Issue) string {
+	if _, ok := a.forgeOf(is.Ref).(forge.Closer); ok && !a.started(is) {
+		return a.msg.checkClosed
+	}
+	return a.msg.checkKept
+}
+
+// closeCheck closes the issue of the check name when its kept result passed, unless a run was started on the issue.
+// It settles an issue once for each time the check passes again: an issue it left open for its run, and one that a
+// person opened again, stay open until the check fails and passes anew. A close the forge refuses is no error of the
+// report, which would hold the check back: the next pass tries again.
+func (a *Agent) closeCheck(ctx context.Context, p config.Project, name string, is *forge.Issue, rec *checkRecord) {
+	res, k := rec.Report, checkKey{p.Ref, name}
+	if res.Failed {
+		rec.Settled = 0
+		return
+	}
+	f, ok := a.forgeOf(is.Ref).(forge.Closer)
+	if rec.Settled == is.Ref.Number || !ok {
+		return
+	}
+	// The labels are read again: the comment and the notification took time, and a person may have asked for a run.
+	now, _, err := a.forgeOf(is.Ref).Thread(ctx, is.Ref)
+	switch {
+	case err != nil:
+		a.checkTrouble(k, fmt.Errorf("close %s: read it again: %w", is.Ref, err))
+		return
+	case now.State != "open":
+	case a.started(now):
+		a.logf("%s: run %s passes; left %s open, as a run was started on it", k, res.Run, is.Ref)
+	default:
+		if err := f.CloseIssue(ctx, is.Ref); err != nil {
+			a.checkTrouble(k, fmt.Errorf("close %s: %w", is.Ref, err))
+			return
+		}
+		a.logf("%s: run %s passes; closed %s", k, res.Run, is.Ref)
+		a.Audit.Log("check.issue_closed", map[string]any{"issue": is.Ref.String(), "check": name, "run": res.Run})
+	}
+	rec.Settled = is.Ref.Number
 }
 
 // checkIssue returns the open issue of the check and the marker of the check's last word there, or nil. known is the

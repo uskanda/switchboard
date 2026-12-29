@@ -32,6 +32,7 @@ type Watcher struct {
 	data    []byte // the content last seen
 	mod     time.Time
 	size    int64
+	trouble string // the error last logged, so that one that stays is logged once
 }
 
 // NewWatcher watches the file c was loaded from, starting from its current content.
@@ -50,7 +51,8 @@ func NewWatcher(c *Config) (*Watcher, error) {
 }
 
 // Check looks at the file once. It returns nil, nil when the content is as last seen, and an error when the new
-// content does not validate; the process then keeps its configuration. A file is reported once per content.
+// content does not validate; the process then keeps its configuration. A file is reported once per content. A file
+// that cannot be read is not seen: the next Check reads it again.
 func (w *Watcher) Check() (*Change, error) {
 	fi, err := os.Stat(w.path)
 	if err != nil {
@@ -59,11 +61,11 @@ func (w *Watcher) Check() (*Change, error) {
 	if fi.ModTime().Equal(w.mod) && fi.Size() == w.size {
 		return nil, nil
 	}
-	w.mod, w.size = fi.ModTime(), fi.Size()
 	data, err := os.ReadFile(w.path)
 	if err != nil {
 		return nil, err
 	}
+	w.mod, w.size = fi.ModTime(), fi.Size()
 	if bytes.Equal(data, w.data) {
 		return nil, nil
 	}
@@ -107,17 +109,30 @@ func (w *Watcher) Run(ctx context.Context, log io.Writer, apply func(*Change)) {
 			return
 		case <-t.C:
 		}
-		ch, err := w.Check()
-		if err != nil {
-			fmt.Fprintf(log, "config: %v; keeping the configuration in use\n", err)
-			continue
-		}
-		if ch == nil {
-			continue
-		}
-		if len(ch.Ignored) > 0 {
-			fmt.Fprintf(log, "config: %s changed; restart to apply them (only projects, agent.max_parallel and agent.prefer_plan are read again)\n", strings.Join(ch.Ignored, ", "))
-		}
-		apply(ch)
+		w.step(log, apply)
 	}
+}
+
+// step is one round of Run. An error that stays (a file the process may not read, say) is logged once, and so is the
+// round in which the file can be read again.
+func (w *Watcher) step(log io.Writer, apply func(*Change)) {
+	ch, err := w.Check()
+	if err != nil {
+		if msg := err.Error(); msg != w.trouble {
+			w.trouble = msg
+			fmt.Fprintf(log, "config: %v; keeping the configuration in use, and trying again every %s\n", err, WatchInterval)
+		}
+		return
+	}
+	if w.trouble != "" {
+		w.trouble = ""
+		fmt.Fprintf(log, "config: %s can be read again\n", w.path)
+	}
+	if ch == nil {
+		return
+	}
+	if len(ch.Ignored) > 0 {
+		fmt.Fprintf(log, "config: %s changed; restart to apply them (only projects, agent.max_parallel and agent.prefer_plan are read again)\n", strings.Join(ch.Ignored, ", "))
+	}
+	apply(ch)
 }

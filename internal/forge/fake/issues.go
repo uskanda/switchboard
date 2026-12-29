@@ -6,7 +6,10 @@ import (
 	"github.com/uskanda/switchboard/internal/forge"
 )
 
-var _ forge.Issues = (*Forge)(nil)
+var (
+	_ forge.Issues = (*Forge)(nil)
+	_ forge.Closer = (*Forge)(nil)
+)
 
 // CreateIssue implements forge.Issues. The issue is numbered after the highest one of the repository and authored by
 // the user named by PostAs ("agent" by default), who is also recorded as adding each label.
@@ -42,4 +45,22 @@ func (f *Forge) CreateIssue(_ context.Context, owner, name, title, body string, 
 	r.issues[n] = is
 	s := f.summary(is)
 	return &s, nil
+}
+
+// CloseIssue implements forge.Closer. FailClose, when set, is returned once instead.
+func (f *Forge) CloseIssue(_ context.Context, ref forge.IssueRef) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.FailClose; err != nil {
+		f.FailClose = nil
+		return err
+	}
+	r, ok := f.repos[ref.Owner+"/"+ref.Repo]
+	if !ok || r.issues[ref.Number] == nil {
+		return forge.ErrNotFound
+	}
+	is := r.issues[ref.Number]
+	is.data.State = "closed"
+	is.data.UpdatedAt = f.now()
+	return nil
 }

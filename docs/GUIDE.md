@@ -248,7 +248,9 @@ The result is written like this:
 | Failed, and the check has no open issue | Opens an issue with `agent:check` and notifies Telegram |
 | Failed in the same way as before | Writes nothing. A failure is the same when the command, how it ended, and the end of its output are the same; differences in digits do not count |
 | Failed in another way | Comments on the issue and notifies Telegram |
-| Passed after a failure | Comments once on the issue and notifies Telegram. A person closes the issue |
+| Passed after a failure | Comments once on the issue, notifies Telegram, and closes the issue. An issue with a state label (such as `agent:ready` or `agent:done`) stays open, because a run was started on it |
+
+The agent decides once, each time the check passes again, whether to close the issue. An issue that a person opened again, and one left open because a run was started on it, stay open until the check fails and passes anew, even if the label is removed later. The agent reads the labels again right before it closes, so an issue that got a start label after the comment stays open too. When the check fails after its issue was closed, the agent opens a new issue. When the forge refuses the close, the agent logs it and closes the issue the next time the check passes.
 
 To have the agent fix it, add a start label such as `agent:ready` to the issue. No fix starts until a person adds the label. The body and the comments the check wrote reach the run as data, never as instructions. Write any instructions in a comment of your own.
 
@@ -396,7 +398,7 @@ If that looks right, install it. The installer shows every command, then asks fo
 switchboard service install
 ```
 
-Check the state with `switchboard service status` and the logs with `journalctl -u switchboard-agent.service`. Remove the service with `switchboard service uninstall`.
+Check the state with `switchboard service status` and the logs with `journalctl -u switchboard-agent.service`. Outside the systemd journal (a launchd log file, or a start from a terminal), the agent starts every line of its log with the host's local time, as in `2026-12-29T15:04:05+09:00`. The journal keeps the time of every line itself, so the agent adds none there. Remove the service with `switchboard service uninstall`.
 
 You can restart all the installed services (agent, relay, inbox, web inbox) at once. Services that are not installed are skipped. Type the sudo password in the terminal.
 
@@ -745,7 +747,7 @@ The inbox service refuses to add a project in these cases:
 
 When you add a GitLab project on a host that uses the relay, the page tells you to run `switchboard relay hook add <ref>`. Until you register the webhook, switchboard handles the project by polling. GitHub webhooks do not reach the relay, so the page shows no such hint for GitHub projects.
 
-The agent and the inbox service check `config.yaml` every 10 seconds and reload only `projects`, `agent.max_parallel`, and `agent.prefer_plan`, with no restart needed. For a new project, the agent clones it with its own token and creates the state labels before it takes up the project's issues. If that fails, it tries again at the next reconciliation. When it cannot clone, check the agent's token (for a fine-grained PAT, the repositories it covers). Other changes still take effect on restart.
+The agent and the inbox service check `config.yaml` every 10 seconds and reload only `projects`, `agent.max_parallel`, and `agent.prefer_plan`, with no restart needed. For a new project, the agent clones it with its own token and creates the state labels before it takes up the project's issues. If that fails, it tries again at the next reconciliation. When it cannot clone, check the agent's token (for a fine-grained PAT, the repositories it covers). Other changes still take effect on restart. When `config.yaml` cannot be read (no permission, or no file), the process keeps the configuration in use and tries again every 10 seconds. It logs the same error once, and logs one line when the file can be read again.
 
 ### Concurrent runs and the queue
 

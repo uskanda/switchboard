@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -124,5 +125,51 @@ func TestWatcherAppliesTheAgentMaxParallel(t *testing.T) {
 	ch, err = w.Check()
 	if err != nil || ch == nil || strings.Join(ch.Ignored, ",") != "agent" {
 		t.Errorf("Check = %+v, %v; want agent ignored for poll_interval", ch, err)
+	}
+}
+
+func TestWatcherReadsAgainAFileItCouldNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 000")
+	}
+	w, p := newWatcher(t, valid)
+	save(t, p, valid+"  - ref: gh:alice/notes\n    path: ~/repos/notes\n    host: ubuntu-a\n", time.Now().Add(time.Minute))
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := w.Check(); ch != nil || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Check = %+v, %v; want a permission error", ch, err)
+	}
+	// Only the permission changes: the time and the size are those of the failed read.
+	if err := os.Chmod(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := w.Check()
+	if err != nil || ch == nil || len(ch.Projects) != 3 {
+		t.Fatalf("Check = %+v, %v; want the new projects once the file can be read", ch, err)
+	}
+}
+
+func TestWatcherLogsAnErrorThatStaysOnce(t *testing.T) {
+	w, p := newWatcher(t, valid)
+	hidden := p + ".away"
+	if err := os.Rename(p, hidden); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	applied := 0
+	for range 3 {
+		w.step(&log, func(*Change) { applied++ })
+	}
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "keeping the configuration in use") {
+		t.Fatalf("three rounds without the file logged %d lines:\n%s", n, log.String())
+	}
+	if err := os.Rename(hidden, p); err != nil {
+		t.Fatal(err)
+	}
+	w.step(&log, func(*Change) { applied++ })
+	w.step(&log, func(*Change) { applied++ })
+	if n := strings.Count(log.String(), "\n"); n != 2 || !strings.Contains(log.String(), "can be read again") || applied != 0 {
+		t.Fatalf("after the file came back: %d lines, applied %d:\n%s", n, applied, log.String())
 	}
 }

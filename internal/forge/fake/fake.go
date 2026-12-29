@@ -45,6 +45,8 @@ type Forge struct {
 	failCommentsEr           error
 	// FailSearch, when set, is returned by the next SearchOpenIssuesWithLabel call and then cleared.
 	FailSearch error
+	// FailClose, when set, is returned by the next CloseIssue call and then cleared.
+	FailClose error
 	// FailRepoPrivate, when set, is returned by the next RepoPrivate call and then cleared.
 	FailRepoPrivate error
 	// FailUpdatedIssues, when set, is returned by the next UpdatedIssues call and then cleared.
@@ -166,6 +168,15 @@ func (f *Forge) Close(ref forge.IssueRef) {
 	defer f.mu.Unlock()
 	is := f.issue(ref)
 	is.data.State = "closed"
+	is.data.UpdatedAt = f.now()
+}
+
+// Reopen opens a closed issue again.
+func (f *Forge) Reopen(ref forge.IssueRef) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is := f.issue(ref)
+	is.data.State = "open"
 	is.data.UpdatedAt = f.now()
 }
 

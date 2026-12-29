@@ -13,12 +13,16 @@ type notes struct {
 	mu    sync.Mutex
 	texts []string
 	err   error
+	on    func(text string) // called for each text, as something that happens while it is sent
 }
 
 func (n *notes) Send(_ context.Context, text string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.texts = append(n.texts, text)
+	if n.on != nil {
+		n.on(text)
+	}
 	return n.err
 }
 

@@ -144,6 +144,7 @@ func agentRun(args []string, stdout, stderr io.Writer) int {
 	if code >= 0 {
 		return code
 	}
+	stderr = stampLog(stderr) // from here on stderr is the agent's log
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := connect(cfg)

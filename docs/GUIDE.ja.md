@@ -244,7 +244,9 @@ projects:
 | 失敗し、その検査の開いたissueが無い | `agent:check` を付けたissueを作り、Telegramに知らせる |
 | 失敗し、前と同じ失敗である | 何も書かない。コマンド、終わり方、出力の末尾が同じなら同じとみなす。数字の違いは無視する |
 | 失敗し、前と違う | issueにコメントし、Telegramに知らせる |
-| 失敗の後に成功した | issueに1回コメントし、Telegramに知らせる。issueは人が閉じる |
+| 失敗の後に成功した | issueに1回コメントし、Telegramに知らせ、issueを閉じる。状態ラベル（`agent:ready` や `agent:done` など）が付いたissueは、実行が始まっているので閉じない |
+
+エージェントがissueを閉じるか残すかを決めるのは、成功に戻るたびに1回である。人が開き直したissueと、実行が始まっていたので残したissueは、後でラベルが外れても、検査がもう一度失敗して成功に戻るまで閉じない。閉じる直前にラベルを読み直すので、成功のコメントの後に始めるラベルを付けたissueも閉じない。閉じた後に検査が失敗すると、新しいissueを作る。閉じる操作をフォージが断ったときは、ログに書き、次に検査が成功したときに閉じる。
 
 エージェントに直させるときは、そのissueに `agent:ready` などの始めるラベルを付ける。人がラベルを付けるまで、直す実行は始まらない。検査が書いた本文とコメントは、実行にはデータとして渡り、指示としては扱われない。指示があるときは、自分のコメントに書く。
 
@@ -392,7 +394,7 @@ switchboard service install --dry-run
 switchboard service install
 ```
 
-状態は `switchboard service status` で、ログは `journalctl -u switchboard-agent.service` で見る。撤去は `switchboard service uninstall` で行う。
+状態は `switchboard service status` で、ログは `journalctl -u switchboard-agent.service` で見る。systemdのjournalの外で動かすとき（launchdのログのファイルや、端末からの起動）は、エージェントがログの各行の先頭に端末の時刻（`2026-12-29T15:04:05+09:00` の形）を付ける。journalは行ごとの時刻を自分で持つので、その下では付けない。撤去は `switchboard service uninstall` で行う。
 
 置いてあるサービス（エージェント、中継、受信箱、Web表示）を、まとめて動かし直せる。置いていないサービスは飛ばす。sudoのパスワードを端末で入力する。
 
@@ -741,7 +743,7 @@ inbox:
 
 中継を使う端末でGitLabのプロジェクトを足すと、画面が `switchboard relay hook add <ref>` の実行を案内する。webhookを登録するまでは、そのプロジェクトはポーリングで扱われる。GitHubのwebhookは中継に届かないので、GitHubのプロジェクトには案内を出さない。
 
-エージェントと受信箱のサービスは、10秒ごとに `config.yaml` を確かめ、`projects`、`agent.max_parallel`、`agent.prefer_plan` だけを読み直す。再起動は要らない。新しいプロジェクトは、エージェントが自分のトークンでcloneし、状態ラベルを作ってから扱い始める。失敗したら、次の照合でやり直す。cloneできないときは、エージェントのトークン（fine-grainedのPATなら、その対象のリポジトリ）を確かめる。それ以外の変更は、今までどおり再起動で反映する。
+エージェントと受信箱のサービスは、10秒ごとに `config.yaml` を確かめ、`projects`、`agent.max_parallel`、`agent.prefer_plan` だけを読み直す。再起動は要らない。新しいプロジェクトは、エージェントが自分のトークンでcloneし、状態ラベルを作ってから扱い始める。失敗したら、次の照合でやり直す。cloneできないときは、エージェントのトークン（fine-grainedのPATなら、その対象のリポジトリ）を確かめる。それ以外の変更は、今までどおり再起動で反映する。`config.yaml` を読めないとき（権限が無い、ファイルが無いなど）は、動いている設定のまま続け、10秒ごとに読み直す。ログには、同じ誤りを1回だけ書き、読めるようになったときにも1行書く。
 
 ### 同時に動かす数と順番待ち
 
