@@ -68,6 +68,12 @@ type Forge struct {
 	// OnMergedCommit, when set, is called at the start of every MergedCommit call, without the lock.
 	OnMergedCommit func()
 	mergeCalls     int
+	// FailCommits, when set, is returned by every CommitsSince call.
+	FailCommits error
+	commits     map[string][]datedCommit // "owner/repo:branch" -> the commits added with AddCommit, oldest first
+	commitReads int
+	lastCommits string    // the branch of the last CommitsSince call, as "owner/repo:branch"
+	lastSince   time.Time // and its since
 	// FailHead, when set, is returned by every ChangeRequestHead call.
 	FailHead error
 	changes  map[string]*Change // change requests by changeKey, for MergeChangeRequest

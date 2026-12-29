@@ -49,11 +49,19 @@ export type Item = {
 export type Gate = { level: string; verdict: "merge" | "hold" | (string & {}); reason?: string; detail?: string; at: string };
 
 /**
+ * GateDemotion is a project whose level the merge gate lowered: the project ("gh:o/r"), its merge as configured, the
+ * level the gate goes by now ("auto" or "never"), the cause ("base_ci": the CI of the base branch failed after a merge
+ * of the gate; "revert": a merge of the gate was reverted), the issue and the change request of that merge, and when.
+ * Only the host of the inbox service puts the level back.
+ */
+export type GateDemotion = { ref: string; configured: string; level: string; cause: string; issue: string; number: number; at: string };
+
+/**
  * GateState is the state of the merge gate as a whole: whether it runs, and why not: "config", "shared_inbox",
  * "manual" (someone stopped it, on this page or on the host) or "state" (the service cannot read or write what it
- * keeps of the gate).
+ * keeps of the gate). demoted are the projects whose level the gate lowered; a back end older than this leaves it out.
  */
-export type GateState = { running: boolean; stopped?: string };
+export type GateState = { running: boolean; stopped?: string; demoted?: GateDemotion[] };
 
 /** GateResult is a change request the merge gate merged within the last day: the issue, the change, the commit. */
 export type GateResult = { ref: string; number: number; sha: string; level: string; at: string };

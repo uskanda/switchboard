@@ -470,8 +470,8 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	if d.Done {
 		out.AutoMerge = s.autoMergeOf(out.Ref)
 		if gj := s.gateJudger(); gj != nil {
-			_, stopped := s.gateState()
-			out.Gate = s.gateOf(gj, stopped, out.Ref)
+			st, stopped := s.gateState()
+			out.Gate = s.gateOf(gj, st, stopped, out.Ref)
 		}
 	}
 	if sess := SessionFrom(r.Context()); s.Users != nil && sess != nil {

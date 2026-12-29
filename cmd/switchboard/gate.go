@@ -7,7 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -32,8 +35,8 @@ func gateOff(cfg *config.Config) string {
 }
 
 // gateStatus writes the state of the merge gate as the configuration and the state directory d give it: whether it
-// runs, the projects it covers, what it merged, and how many verdicts it has recorded. It reads no forge and asks no
-// service.
+// runs, the projects it covers with the levels it lowered, what it merged, and how many verdicts it has recorded.
+// It reads no forge and asks no service.
 func gateStatus(w io.Writer, cfg *config.Config, d state.Dir) error {
 	st, stErr := gatestate.Open(d).Read()
 	switch off := gateOff(cfg); {
@@ -59,11 +62,16 @@ func gateStatus(w io.Writer, cfg *config.Config, d state.Dir) error {
 			continue
 		}
 		covered++
-		observe := ""
+		var notes []string
 		if p.MergeObserve {
-			observe = "merge_observe"
+			notes = append(notes, "merge_observe")
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\n", p.Ref, l, observe)
+		if now := st.LevelOf(p.Ref, l); now != l {
+			lowered, _ := st.Lowered(p.Ref)
+			notes = append(notes, fmt.Sprintf("lowered to %s since %s (%s): switchboard inbox gate restore %s puts it back",
+				now, lowered.At.Local().Format("2006-01-02 15:04"), gateCause(lowered), p.Ref))
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", p.Ref, l, strings.Join(notes, "; "))
 	}
 	tw.Flush()
 	if covered == 0 {
@@ -90,6 +98,71 @@ func gateStatus(w io.Writer, cfg *config.Config, d state.Dir) error {
 	commits := len(gatelog.Verdicts(recs))
 	fmt.Fprintf(w, "records: %d verdict(s) of %d commit(s) in %s\n", len(recs), commits, filepath.Join(d.Path, gatelog.File))
 	return errors.Join(stErr, err)
+}
+
+// gateCause says in words why the gate lowered a level: what went wrong after which change request.
+func gateCause(d gatestate.Demotion) string {
+	sigil := "#"
+	if strings.HasPrefix(d.Ref, "gl:") {
+		sigil = "!"
+	}
+	if d.Cause == gatestate.CauseRevert {
+		return fmt.Sprintf("%s%d was reverted", sigil, d.CR)
+	}
+	return fmt.Sprintf("the CI of the base branch failed after %s%d", sigil, d.CR)
+}
+
+// gateRestore takes the lowered level of project away by writing the state directory d: the project goes by its
+// configured merge again, and a running inbox service takes that up at its next listing. It is the only way to put
+// a level back; the API and the page have none (ADR-089). A project that is not lowered is no error: the command
+// then names those that are.
+func gateRestore(w io.Writer, d state.Dir, project string) error {
+	store := gatestate.Open(d)
+	was, err := store.Restore(project)
+	if err != nil {
+		return err
+	}
+	if was == nil {
+		fmt.Fprintf(w, "the level of %s was not lowered\n", project)
+		st, err := store.Read()
+		if err != nil {
+			return err
+		}
+		if names := slices.Sorted(maps.Keys(st.Demoted)); len(names) > 0 {
+			fmt.Fprintf(w, "lowered: %s\n", strings.Join(names, ", "))
+		}
+		return nil
+	}
+	// The project as the state names it, whatever the case it was typed in.
+	name := gatestate.ProjectOf(was.Ref)
+	d.Audit().Log("gate.restored", map[string]any{"project": name, "by": "cli"})
+	fmt.Fprintf(w, "%s goes by its configured merge again (the gate had lowered it from %s to %s): a running inbox service takes it up at its next listing\n",
+		name, was.From, was.Level)
+	return nil
+}
+
+// inboxGateRestore runs switchboard inbox gate restore PROJECT. As stop and resume, it writes the state directory
+// only and does not read the configuration file.
+func inboxGateRestore(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("switchboard inbox gate restore", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.String("config", config.DefaultPath(), "configuration file (not read: this command writes the state directory only)")
+	if err := parseInterspersed(fs, args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return 2
+	} else if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: switchboard inbox gate restore PROJECT")
+		return 2
+	}
+	d, err := stateDir()
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if err := gateRestore(stdout, d, fs.Arg(0)); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
 }
 
 // gateStop stops the merge gate by writing the state directory d: a running inbox service takes it up before its

@@ -397,6 +397,38 @@ func (m *Merge) UnmarshalYAML(n *yaml.Node) error {
 	return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: merge must be always, auto or never, not %q", n.Line, n.Value)}}
 }
 
+// rank orders the values of merge from the widest to the strictest. A value that is none of them is as strict as
+// never: what the gate cannot read as a level lets nothing through.
+func (m Merge) rank() int {
+	switch m {
+	case MergeAlways:
+		return 0
+	case MergeAuto:
+		return 1
+	}
+	return 2
+}
+
+// Stricter returns the stricter of m and o: never before auto before always. A value that is none of the three comes
+// out as never.
+func (m Merge) Stricter(o Merge) Merge {
+	switch max(m.rank(), o.rank()) {
+	case 0:
+		return MergeAlways
+	case 1:
+		return MergeAuto
+	}
+	return MergeNever
+}
+
+// Lower returns the level one step below m: auto below always, and never below everything else.
+func (m Merge) Lower() Merge {
+	if m == MergeAlways {
+		return MergeAuto
+	}
+	return MergeNever
+}
+
 // MergeLevel is the project's merge, with never for a project that does not set it.
 func (p Project) MergeLevel() Merge {
 	if p.Merge == "" {
