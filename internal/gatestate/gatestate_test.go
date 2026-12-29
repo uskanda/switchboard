@@ -194,3 +194,21 @@ func TestProjectOf(t *testing.T) {
 		}
 	}
 }
+
+// A merge leaves what is read seven days after it was made, also when nothing rewrote the file since: a merge the
+// gate still waits on does not hold its project for longer.
+func TestAMergeOlderThanSevenDaysIsNotReadEvenBeforeTheFileIsRewritten(t *testing.T) {
+	now := t0
+	s := open(t, state.Dir{Path: t.TempDir()}, &now)
+	if err := s.AddMerge(Merge{Ref: "gh:o/r#50", CR: 9, SHA: "abc", Landed: "m1", Level: "auto", At: t0}); err != nil {
+		t.Fatal(err)
+	}
+	now = t0.Add(7*24*time.Hour - time.Minute)
+	if st := read(t, s); len(st.Pending("gh:o/r")) != 1 {
+		t.Fatalf("pending = %+v, want the merge still waited on", st.Pending("gh:o/r"))
+	}
+	now = t0.Add(7*24*time.Hour + time.Minute)
+	if st := read(t, s); len(st.Merges) != 0 || len(st.Pending("gh:o/r")) != 0 {
+		t.Fatalf("merges = %+v, want none after seven days", st.Merges)
+	}
+}
