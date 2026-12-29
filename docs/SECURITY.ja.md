@@ -45,6 +45,7 @@ English: [SECURITY.md](SECURITY.md)
 - GitLab：Project Access Token または PAT の `api` スコープ（最小化できない場合は対象プロジェクト限定の Project Access Token を推奨）
 - 受信箱専用のトークン（`inbox_token_ref`）は人の身元で、エージェントのトークンと分ける（ADR-008）。権限は、GitHubではIssues、Pull requests、Contentsの読み書きとする。Pull requestsとContentsの書き込みは、受信箱のWeb表示から完了のPRをマージするために使う（ADR-043）。加えて、Actions: ReadとCommit statuses: Readを持たせる。マージの確認ダイアログにCIの結果を出すために使う読み取りだけの権限で、無いときはダイアログにCIが出ないだけである（ADR-050）。GitLabは `api` スコープで足りる
 - 受信箱のトークンでは、Web表示に出すプロジェクトのアイコンも読む。GitHubはオーナーの公開のプロフィール、GitLabはプロジェクトとグループのアバターを読むだけで、新しい権限は要らない。トークンはフォージのAPIのホストとGitLabのインスタンスのホストにだけ送り、GitHubのアバターの画像のホスト、設定の `icon` のURL、リダイレクトの先の別のホストには送らない。画像はPNG、JPEG、GIF、WebPの256KiBまでとし、SVGは受け付けない。switchboard-webは画像を自分のオリジンから返すので、CSPは画像を今までどおり自分のオリジンからだけ読み込む（`default-src 'self'`、ADR-055）
+- 関門（ADR-089）は、受信箱のトークンで、`merge` が `always` か `auto` のプロジェクトを読む。読むのは、完了のissueのスレッド、PR/MRの状態、変更したファイルの一覧とモード、CI、統合先のブランチの `.claude/merge-rules.json` である。新しい権限は要らない。CIを読めないトークンでは、関門はマージしない側に倒す（理由 `unreadable`）。この版の関門は、フォージに何も書かない。判定の記録（`inbox/gate-observe.jsonl`）と監査ログは、issueの参照、PR/MRの番号、コミット、段階、理由だけを持つ
 - GitLabでは、受信箱のトークンで計画の質問の画像も読み戻す。`api` スコープで `GET /projects/:id/uploads/:secret/:filename` を呼ぶ。読むのは、そのissueのプロジェクトのアップロードだけで、ほかのアドレスには要求を出す前に404を返す。PNG、JPEG、GIF、WebPの5MBまでに限る（ADR-069）
 - 受信箱のサービスは、`inbox.notify.fcm` があるとき、Firebaseのサービスアカウントの鍵を `credentials_ref` でSecret Serviceから読む。鍵はFCMで送る権限だけを持つものにし、エージェントのサービスには渡さない（ADR-047）
 - 中継サーバーが持つのは webhook シークレットのみ。空のシークレットは、起動時と検証時に誤りにする

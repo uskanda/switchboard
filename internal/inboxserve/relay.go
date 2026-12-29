@@ -38,7 +38,7 @@ func (s *Server) RelayEvent() {
 	// An event may be the done post of a fix run that a waiting merge needs (ADR-048).
 	s.kickAutoMerge()
 	s.subMu.Lock()
-	if len(s.subs) == 0 && !s.watching {
+	if len(s.subs) == 0 && s.watching == 0 {
 		s.subMu.Unlock()
 		s.drop()
 		return
@@ -59,7 +59,7 @@ func (s *Server) RelayEvent() {
 		n := len(s.subs)
 		watching := s.watching
 		s.subMu.Unlock()
-		if n == 0 && !watching {
+		if n == 0 && watching == 0 {
 			// The last page left while waiting: the change is read when the next one opens.
 			s.drop()
 			return

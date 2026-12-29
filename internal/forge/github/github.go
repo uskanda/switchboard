@@ -229,8 +229,14 @@ var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
 // pages fetches every page of a list starting at first, decoding each into a fresh slice and passing it to each.
 func pages[T any](ctx context.Context, c *Client, first string, each func([]T)) error {
+	return wrapped(ctx, c, first, each)
+}
+
+// wrapped fetches every page of a list that GitHub wraps in an object, such as the runs of a commit: each page is
+// decoded into a fresh T and passed to each.
+func wrapped[T any](ctx context.Context, c *Client, first string, each func(T)) error {
 	for u := first; u != ""; {
-		var page []T
+		var page T
 		resp, err := c.do(ctx, http.MethodGet, u, nil, &page, nil)
 		if err != nil {
 			return err

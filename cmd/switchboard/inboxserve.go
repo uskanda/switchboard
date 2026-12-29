@@ -20,6 +20,7 @@ import (
 	"github.com/uskanda/switchboard/internal/event"
 	"github.com/uskanda/switchboard/internal/forge"
 	"github.com/uskanda/switchboard/internal/forge/gitlab"
+	"github.com/uskanda/switchboard/internal/gatelog"
 	"github.com/uskanda/switchboard/internal/inbox"
 	"github.com/uskanda/switchboard/internal/inboxserve"
 	"github.com/uskanda/switchboard/internal/instructions"
@@ -64,6 +65,7 @@ func inboxAPI(cfg *config.Config, forges map[string]forge.Forge, store instructi
 	avatars := map[string]forge.Avatars{}
 	uploads := map[string]forge.UploadReader{}
 	ci := map[string]forge.CI{}
+	changes := map[string]forge.Changes{}
 	for kind, f := range forges {
 		if r, ok := f.(forge.Repos); ok {
 			repos[kind] = r
@@ -83,6 +85,9 @@ func inboxAPI(cfg *config.Config, forges map[string]forge.Forge, store instructi
 		if c, ok := f.(forge.CI); ok {
 			ci[kind] = c
 		}
+		if c, ok := f.(forge.Changes); ok {
+			changes[kind] = c
+		}
 	}
 	api = &inboxserve.Server{Inbox: newInbox(cfg, forges), Interval: cfg.Inbox.RefreshInterval, Relay: cfg.Inbox.Relay != nil,
 		Instructions: &inboxserve.Instructions{Store: store, Projects: refsOf(cfg.Projects), Host: cfg.Host.Name},
@@ -93,6 +98,8 @@ func inboxAPI(cfg *config.Config, forges map[string]forge.Forge, store instructi
 		Icons:        &inboxserve.Icons{Config: cfg, Avatars: avatars},
 		IssueImages:  &inboxserve.IssueImages{Config: cfg, Uploads: uploads},
 		CI:           ci,
+		// The merge gate judges the done issues of the projects whose merge is always or auto (ADR-089).
+		Gate: &inboxserve.Gate{Off: gateOff(cfg), Changes: changes},
 	}
 	reload = func(ps []config.Project) {
 		next := *cfg
@@ -237,6 +244,9 @@ func inboxServe(args []string, stdout, stderr io.Writer) int {
 	api.Audit = d.Audit()
 	api.Logf = func(format string, args ...any) { fmt.Fprintf(stderr, "switchboard: inbox: "+format+"\n", args...) }
 	go api.RunAutoMerge(ctx)
+	// The merge gate keeps its verdicts in the state directory, and judges whether or not a page listens.
+	api.Gate.Log = gatelog.Open(d)
+	go api.RunGate(ctx)
 	w, err := config.NewWatcher(cfg)
 	if err != nil {
 		return fail(stderr, err)

@@ -607,7 +607,7 @@ issueが待ちになったときと完了したときに、エージェントが
 
 仕組みは次の2つのサービスに分かれる。
 
-- `switchboard inbox serve`：受信箱のトークンを持つ。Unixソケット（`/run/switchboard/inbox.sock`）で、一覧、1件、返答のAPIと、一覧の変化を知らせるSSEを出す。一覧は60秒キャッシュする。SSEでつないでいる画面がある間だけ、フォージから一覧を取り直し、変わったときに知らせる。プッシュ通知の設定（`inbox.notify.fcm`）があるときは、画面が無くても取り直す。取り直す間隔は `inbox.refresh_interval` で、既定は30秒、下限は10秒である
+- `switchboard inbox serve`：受信箱のトークンを持つ。Unixソケット（`/run/switchboard/inbox.sock`）で、一覧、1件、返答のAPIと、一覧の変化を知らせるSSEを出す。一覧は60秒キャッシュする。SSEでつないでいる画面がある間だけ、フォージから一覧を取り直し、変わったときに知らせる。プッシュ通知の設定（`inbox.notify.fcm`）があるときは、画面が無くても取り直す。`merge` が `always` か `auto` のプロジェクトがあるときも、関門の判定のために、画面が無くても取り直す。取り直す間隔は `inbox.refresh_interval` で、既定は30秒、下限は10秒である
 - `switchboard-web serve`：そのAPIを呼び、LANのアドレスで画面を出す。SSEはブラウザへ中継する。フォージのトークンは持たない
 
 画面が見えている間は、フォージへの問い合わせが続く。1回の取り直しでは、フォージごとに1回検索し、見つかったissueのコメントを4件ずつ読む。タブが裏に回ると、画面はSSEを閉じる。見えている画面が無くなれば、問い合わせも止まる。
@@ -888,7 +888,7 @@ agent:
 
 ### CIのあとの判定役の実行
 
-プロジェクトの `merge` は、PRやMRを、人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` のどれかである（ADR-089）。キーが無ければ `never` で、そのプロジェクトの動きは変わらない。値は `config.yaml` からだけ読み、受信箱のWeb表示からは変えられない。マージする部分は、この版にはまだ無い。今は、`always` と `auto` が、ここに書く判定役の実行を始めるだけで、マージは人が行う。
+プロジェクトの `merge` は、PRやMRを、人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` のどれかである（ADR-089）。キーが無ければ `never` で、そのプロジェクトの動きは変わらない。値は `config.yaml` からだけ読み、受信箱のWeb表示からは変えられない。マージする部分は、この版にはまだ無い。今は、`always` と `auto` が、ここに書く判定役の実行と、次の節の関門の判定の記録を始めるだけである。マージは人が行う。
 
 ```yaml
 projects:
@@ -927,6 +927,128 @@ projects:
 ```yaml
 agent:
   review: { model: opus, effort: high }
+```
+
+### 関門の判定の記録
+
+受信箱のサービスは、`merge` が `always` か `auto` のプロジェクトの完了のissueを、関門で判定する（ADR-089）。この版の関門は、マージしない。判定を記録し、受信箱のWeb表示に理由を出すだけである。`merge_observe` を書いていないプロジェクトでも同じである。マージは、今までどおり人が行う。記録を見てから、関門に任せるプロジェクトを選べる。
+
+関門は、`inbox.refresh_interval` ごとに判定する。Web表示を開いていなくても判定する。そのとき、次のものを、受信箱のトークンでフォージから読む。
+
+- PR/MRの状態。openか、宛先のブランチ、head、統合先との衝突である
+- 変更したファイルの一覧と、ファイルのモード
+- 完了のコミットのCIと、統合先のブランチの先頭のCI
+- 統合先のブランチの `.claude/merge-rules.json`。`auto` のプロジェクトでだけ読む
+
+関門が読むCIには、限りがある。GitHubでは、GitHub Actionsのjobとcommit statusを読む。ほかのアプリが付けるcheck runは読まない。GitLabでは、コミットのパイプラインのjobを読み、下流のパイプラインのjobは読まない。読まないCIが失敗していても、関門はそれを理由にしない。CIの全部がそのようなリポジトリは、CIが無いものとして扱う。
+
+issueのコメントから使うのは、エージェントの完了のマーカーと、判定役のマーカーだけである。コメントの文、PR/MRの題と説明、差分の中身は、判断に使わない。
+
+Web表示の1件の画面は、プロジェクトの段階と、関門がマージしない理由を示す。マージのボタンは、今までどおり押せる。条件の全部を満たす変更には、記録だけにしていることを示す（理由 `observe`）。
+
+関門がマージしない理由は、次のとおりである。先に当たったものが1つ出る。
+
+| 理由 | 意味 |
+|---|---|
+| `stopped` | `inbox.merge_gate.enabled` が `false` である |
+| `shared_inbox` | `inbox.auth` にグループを書いた、共有の受信箱である |
+| `observe` | 条件は全部そろっている。関門は記録だけをする |
+| `no_change_request` | 完了の投稿のマーカーに、PR/MRの番号かコミットが無い |
+| `edited` | 完了の投稿か判定役のコメントを、エージェントでも信頼済みの人でもない人が編集している |
+| `instruction` | 完了のあとに、信頼済みの人のコメントがある |
+| `pushed` | エージェントのものでないコミットがある。または、完了のあとにコミットが増えている |
+| `not_open` | PR/MRがopenでない |
+| `wrong_base` | PR/MRの宛先が、プロジェクトの `base_branch` でない |
+| `conflict` | 統合先のブランチと衝突している |
+| `computing` | フォージが、衝突の有無を計算している |
+| `unreadable` | PR/MRの状態、変更したファイルの一覧、CIのどれかを読めない。一覧が切り詰められたときと、一覧にファイルが1つも無いときも、これになる |
+| `ci_pending` | 完了のコミットのCIが終わっていない。GitLabで、失敗を許さないmanualのjobを人が始めていないときも、これになる |
+| `ci_failed` | 完了のコミットのCIが失敗している。取り消されたCIも、これになる |
+| `no_ci` | 成功したCIが無く、`verify_command` が通った印も無い |
+| `base_red` | 統合先のブランチの先頭のCIが失敗している |
+| `review_pending` | 完了のコミットに、判定役の答えがまだ無い |
+| `review_error` | 判定役が答えを出せなかった |
+| `blocking` | 判定役が、マージを止める指摘を出している |
+| `floor` | 下限に当たる。下のファイルに触れたときと、判定役が内容の下限に当たると答えたときである |
+| `unattended` | 定期検査のissueで、信頼済みの人のコメントが1つも無い |
+| `rules_invalid` | ルールのファイルを読めないか、形が違う |
+| `human_paths` | ルールの `human_paths` のファイルに触れている |
+| `too_large` | ルールの `max_lines` か `max_files` を超えている |
+| `critical` | 判定役が、壊れたときの影響が大きい部分に触れないと答えていない |
+| `not_single` | 判定役が、issueの1つの目的だけに沿っていると答えていない |
+| `not_judged` | まだ判定していない。受信箱のサービスが始まった直後か、フォージを読めなかった |
+
+下限のファイルは、`merge` の値にかかわらず、人がマージする。次のファイルである。名前は、大文字と小文字を区別せずに比べる。
+
+- エージェントへの指示と守り。どの階層にあっても当たる：`.claude/`、`.claude-plugin/`、`CLAUDE.md`、`CLAUDE.local.md`、`AGENTS.md`、`.mcp.json`
+- どの階層にあっても当たるもの：`CODEOWNERS`、`.gitattributes`
+- リポジトリの頭にあるもの：`.github/`、`.gitlab/`、`.gitlab-ci.yml`、`.gitmodules`
+- プロジェクトの `protected_paths_extra` に書いたパスと、その下の全部
+- シンボリックリンクとサブモジュール。変更の前か後のどちらかが当たれば、下限に当たる
+- 名前に制御文字のあるファイル
+
+名前を変えたファイルは、前の名前と後の名前の両方で確かめる。
+
+#### ルールのファイル
+
+`auto` のプロジェクトでは、関門は、統合先のブランチの `.claude/merge-rules.json` を読む。PR/MRのブランチにあるものは使わない。ルールを変えるPR/MRは、下限に当たるので、人がマージする。ファイルが無いときは、判定役の答えだけで決める。`always` のプロジェクトでは、このファイルを読まない。
+
+```json
+{
+  "human_paths": ["migrations/**", "internal/billing"],
+  "free_paths": ["docs/**", "*.md"],
+  "max_lines": 300,
+  "max_files": 20,
+  "notes": ["課金の計算は、小さな変更でも人が見る"]
+}
+```
+
+どのキーも省ける。知らないキーがあるときと、JSONとして読めないときは、関門はマージしない（理由 `rules_invalid`）。
+
+| キー | 意味 |
+|---|---|
+| `human_paths` | このパスのファイルに触れた変更は、人がマージする。大文字と小文字を区別しない |
+| `free_paths` | このパスのファイルは、行数とファイルの数に数えない。変更したファイルが全部ここに当たるときは、判定役の `critical` と `single` を求めない |
+| `max_lines` | 足した行と消した行の合計の上限 |
+| `max_files` | 変更したファイルの数の上限 |
+| `notes` | 判定役に渡す文。関門は読まない |
+
+パスは、リポジトリの頭からの全体に合わせる。`**` は階層をまたいで合う。`*` と `?` は、1つの階層の中で合う。`*` と `?` のどちらも無いパスは、そのファイルと、その名前のディレクトリの下の全部に合う。名前を変えたファイルは、前の名前か後の名前のどちらかが `human_paths` に当たれば、人がマージする。`free_paths` には、両方の名前が当たるときにだけ当たる。
+
+#### 記録を見る
+
+関門は、判定が変わるたびに、状態ディレクトリの `inbox/gate-observe.jsonl` に1行を足す。1行は、時刻、issue、PR/MRの番号、コミット、段階、判定、理由を持つ。issueとPR/MRの文は持たない。同じことを、監査ログにも `gate.hold` として残す。
+
+`switchboard inbox gate status` は、関門が動いているか、関門の対象のプロジェクト、記録の件数を示す。設定と状態ディレクトリだけを読む。
+
+```console
+$ switchboard inbox gate status
+gate: on, recording only (this version of switchboard merges nothing by itself)
+  as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
+projects:
+  gh:you/app  auto  merge_observe
+records: 14 verdict(s) of 9 commit(s) in /home/you/.local/state/switchboard/inbox/gate-observe.jsonl
+```
+
+`switchboard inbox gate report` は、記録を、PR/MRのその後と並べて示す。1つのコミットが1行である。関門が一度でも `merge` と判定したコミットは、`merge` として並べる。それ以外のコミットは、最後の判定を並べる。PR/MRの今の状態は、受信箱のトークンでフォージから読む。`--json` を付けると、同じ行をJSONで出す。
+
+```console
+$ switchboard inbox gate report
+ISSUE          CHANGE  COMMIT   LEVEL  VERDICT            SINCE
+gh:you/app#50  #51     1f3c9ab  auto   merge              merged as judged
+gh:you/app#52  #53     77e01d2  auto   hold: human_paths  merged as judged
+gh:you/app#54  #55     c90b3f0  auto   merge              merged after more commits
+
+gh:you/app: 3 commits judged; the gate would have merged 2 (1 merged as judged, 1 merged after more commits) and held 1
+```
+
+`SINCE` は、PR/MRのその後である。`merged as judged` は、人がそのコミットのままマージしたことを示す。`merged after more commits` は、コミットが足されてからマージされたことを示す。関門が `merge` と判定したのに、コミットが足されたか、マージされずに閉じられた変更は、関門がマージしていたら直しが要った変更である。この数を見て、関門に任せるかを決める。
+
+`inbox.merge_gate.enabled` を `false` にすると、関門は、判定と記録をやめる。この設定は、受信箱のサービスを再起動したときに効く。`inbox.auth` にグループを書いた共有の受信箱でも、関門は動かない。
+
+```yaml
+inbox:
+  merge_gate: { enabled: false }
 ```
 
 ### 利用上限とクオータ

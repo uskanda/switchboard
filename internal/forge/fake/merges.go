@@ -21,6 +21,8 @@ type Change struct {
 	Conflict  bool
 	Closed    bool
 	Computing bool
+	// Base is the branch it targets, which ChangeRequestHead reports.
+	Base string
 }
 
 func changeKey(owner, repo string, number int) string {
@@ -81,7 +83,7 @@ func (f *Forge) changeHead(owner, repo string, number int) *forge.ChangeRequestS
 	if !ok {
 		return nil
 	}
-	st := &forge.ChangeRequestState{State: forge.CROpen, Head: c.Head, Conflict: c.Conflict, Computing: c.Computing}
+	st := &forge.ChangeRequestState{State: forge.CROpen, Head: c.Head, Base: c.Base, Conflict: c.Conflict, Computing: c.Computing}
 	switch {
 	case c.Merged:
 		st.State = forge.CRMerged

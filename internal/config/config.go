@@ -302,6 +302,12 @@ type InboxAuth struct {
 	Owner           string   `yaml:"owner"`
 }
 
+// Shared reports whether the inbox is shared with groups: inbox.auth names a group. The merge gate merges nothing in
+// such an inbox (ADR-089).
+func (i Inbox) Shared() bool {
+	return i.Auth != nil && (len(i.Auth.MemberGroups) > 0 || len(i.Auth.AdminGroups) > 0)
+}
+
 // OwnerOnly reports whether Owner is the only one who may log in: no group is named (ADR-084).
 func (a *InboxAuth) OwnerOnly() bool {
 	return len(a.MemberGroups) == 0 && len(a.AdminGroups) == 0 && strings.TrimSpace(a.Owner) != ""

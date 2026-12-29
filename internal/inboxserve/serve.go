@@ -83,6 +83,9 @@ type Server struct {
 	// Audit, when set, records what happens to those merges; Logf, when set, what went wrong looking at them.
 	Audit state.Auditor
 	Logf  func(format string, args ...any)
+	// Gate, when set with CI, is the merge gate (ADR-089): the listings and the details then say what it decided on
+	// the done issues of the projects it covers. RunGate makes it judge. The Inbox must be a GateJudger.
+	Gate *Gate
 
 	// kick wakes RunAutoMerge; made once.
 	kickOnce sync.Once
@@ -115,9 +118,9 @@ type Server struct {
 	refresh chan struct{}
 	last    *inboxapi.Inbox
 	// Under subMu too: whether the relay is connected, the read a relay event has asked for and not yet made, and
-	// whether Watch keeps the loop running with no listener.
+	// how many calls of Watch keep the loop running with no listener.
 	relayUp  bool
-	watching bool
+	watching int
 	pending  *time.Timer
 	// The debounce and the gap of relay events; RelayDebounce and config.MinRefreshInterval when zero.
 	debounce, gap time.Duration
@@ -162,6 +165,8 @@ func (s *Server) Reload(cfg *config.Config, b Inbox) {
 	s.mu.Lock()
 	s.cached = nil
 	s.mu.Unlock()
+	s.gateStale()
+	s.watchGate()
 	s.readAgain()
 }
 
@@ -281,6 +286,7 @@ func (s *Server) fetchLocked(ctx context.Context) *inboxapi.Inbox {
 		out.Items = append(out.Items, inboxapi.Item(it))
 	}
 	s.withAutoMerge(out)
+	s.withGate(out)
 	for _, e := range errs {
 		out.Errors = append(out.Errors, inboxapi.ForgeError{Forge: e.Forge, Message: e.Err.Error(), RetryAt: e.RetryAt})
 	}
@@ -294,6 +300,7 @@ func (s *Server) fetchLocked(ctx context.Context) *inboxapi.Inbox {
 	}
 	s.publish(out)
 	s.observe(out)
+	s.gateOffer(out)
 	return out
 }
 
@@ -324,8 +331,8 @@ func offer(ch chan *inboxapi.Inbox, in *inboxapi.Inbox) {
 }
 
 func same(a, b *inboxapi.Inbox) bool {
-	x, _ := json.Marshal(inboxapi.Inbox{Items: a.Items, Errors: a.Errors, Relay: a.Relay, AutoMergeResults: a.AutoMergeResults})
-	y, _ := json.Marshal(inboxapi.Inbox{Items: b.Items, Errors: b.Errors, Relay: b.Relay, AutoMergeResults: b.AutoMergeResults})
+	x, _ := json.Marshal(inboxapi.Inbox{Items: a.Items, Errors: a.Errors, Relay: a.Relay, AutoMergeResults: a.AutoMergeResults, GateState: a.GateState})
+	y, _ := json.Marshal(inboxapi.Inbox{Items: b.Items, Errors: b.Errors, Relay: b.Relay, AutoMergeResults: b.AutoMergeResults, GateState: b.GateState})
 	return string(x) == string(y)
 }
 
@@ -362,7 +369,7 @@ func (s *Server) unsubscribe(ch chan *inboxapi.Inbox) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	delete(s.subs, ch)
-	if len(s.subs) == 0 && !s.watching && s.stop != nil {
+	if len(s.subs) == 0 && s.watching == 0 && s.stop != nil {
 		s.stop()
 		s.stop, s.refresh = nil, nil
 	}
@@ -454,6 +461,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	s.followDetail(out)
 	if d.Done {
 		out.AutoMerge = s.autoMergeOf(out.Ref)
+		out.Gate = s.gateOf(s.gateJudger(), out.Ref)
 	}
 	if sess := SessionFrom(r.Context()); s.Users != nil && sess != nil {
 		t := s.Users.trusted(sess, ref.Kind())

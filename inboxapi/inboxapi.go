@@ -46,6 +46,38 @@ type Item struct {
 	// AutoMerge is set on a done issue while the inbox service waits to merge its change request: the person pressed
 	// merge, the forge refused it for a conflict, and the merge is made once the agent has fixed it (ADR-048).
 	AutoMerge *AutoMerge `json:"auto_merge,omitempty"`
+	// Gate is set on a done issue of a project the merge gate covers (its merge is always or auto): what the gate
+	// decided on its change request (ADR-089). A done issue of any other project has none.
+	Gate *Gate `json:"gate,omitempty"`
+}
+
+// The verdicts of a Gate.
+const (
+	GateMerge = "merge" // the gate merges the change request
+	GateHold  = "hold"  // it does not, for Reason; a person may still merge it
+)
+
+// Gate is what the merge gate decided on the change request of a done issue: the level of the project's merge it
+// judged at (always or auto), the verdict, the reason it does not merge (a code such as ci_pending or human_paths;
+// empty for a merge), and when it judged. It never carries the text of a comment or of the change.
+type Gate struct {
+	Level   string    `json:"level"`
+	Verdict string    `json:"verdict"`
+	Reason  string    `json:"reason,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+// The reasons the merge gate is stopped, in GateState.Stopped.
+const (
+	GateStoppedConfig = "config"       // inbox.merge_gate.enabled is false
+	GateStoppedShared = "shared_inbox" // the inbox is shared with groups (inbox.auth names groups)
+)
+
+// GateState is the state of the merge gate as a whole, on a listing of an inbox service whose configuration has a
+// project the gate covers. Running is false while it merges and judges nothing; Stopped then says why.
+type GateState struct {
+	Running bool   `json:"running"`
+	Stopped string `json:"stopped,omitempty"`
 }
 
 // AutoMerge is a merge the inbox service waits to make: the commit the person pressed merge on, and when.
@@ -91,6 +123,8 @@ type Inbox struct {
 	// AutoMergeResults are the merges the inbox service finished within the last 24 hours, oldest first, for a page
 	// to tell the person how they ended.
 	AutoMergeResults []AutoMergeResult `json:"auto_merge_results,omitempty"`
+	// GateState is the state of the merge gate, when a project is one it covers.
+	GateState *GateState `json:"gate_state,omitempty"`
 }
 
 // The states of Inbox.Relay. While disconnected (or connecting), changes show at the refresh interval.
@@ -128,6 +162,8 @@ type Detail struct {
 	ChangeSHA    string `json:"change_sha,omitempty"`
 	// AutoMerge is set as on its Item.
 	AutoMerge *AutoMerge `json:"auto_merge,omitempty"`
+	// Gate is set as on its Item.
+	Gate *Gate `json:"gate,omitempty"`
 	// Trusted, set when people log in (issue #146), tells whether the agent takes the logged-in person's replies on
 	// this issue as instructions: whether they are in the forge's trusted_authors.
 	Trusted *bool `json:"trusted,omitempty"`
