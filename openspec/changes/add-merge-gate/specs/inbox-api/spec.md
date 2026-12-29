@@ -1,0 +1,47 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: 関門の状態の項目
+関門の対象のプロジェクトの完了のissueについて、一覧の要素と詳細は、`gate` を持たなければならない（MUST）。`gate` は、今の段階（`always` か `auto`）、判定（`merge` か `hold`）、マージしない理由、判定した時刻を持つ。
+関門の対象でないプロジェクトのissueでは、`gate` を出さない。
+一覧は、関門の全体の状態を `gate_state` に持たなければならない（MUST）。`gate_state` は、関門が動いているかと、止まっている理由（設定か、止める操作か）を持つ。段階の下がったプロジェクトの一覧も持つ。一覧の各件は、ref、設定の段階、今の段階、きっかけ、下がった時刻を持つ。
+一覧は、関門がマージした結果を `gate_results` に持たなければならない（MUST）。各件は、ref、PR/MRの番号、コミット、段階、マージした時刻を持つ。結果は、マージから24時間で消す。
+`gate` と `gate_results` は、判定役のコメントの本文を載せてはならない（MUST NOT）。
+
+#### Scenario: CIを待っている完了の項目
+- **WHEN** `merge: auto` のプロジェクトの `gh:o/r#50` が完了し、CIが終わっていないときに、一覧を求める
+- **THEN** そのissueの要素の `gate` は、段階 `auto`、判定 `hold`、理由 `ci_pending` を持つ
+
+#### Scenario: 関門がマージした
+- **WHEN** 関門が `gh:o/r#50` のPR #51をマージしたあとに、一覧を求める
+- **THEN** `gate_results` に `gh:o/r#50` の件がある。25時間後の一覧には無い
+
+#### Scenario: 対象でないプロジェクト
+- **WHEN** `merge` の無いプロジェクトの完了のissueがあるときに、一覧を求める
+- **THEN** そのissueの要素に `gate` は無い
+
+### Requirement: 関門を止める操作
+APIは、`POST /v1/gate/stop` で、関門を止めなければならない（MUST）。止めたあと、受信箱のサービスは、どのプロジェクトでも関門のマージをしない。
+既に止まっているとき、APIは、誤りにせず、同じ結果を返さなければならない（MUST）。
+APIは、止めた操作を監査ログに記録し、一覧のキャッシュを捨てなければならない（MUST）。
+
+#### Scenario: 止める
+- **WHEN** 関門が動いているときに、止める操作を求める
+- **THEN** 204が返り、そのあとの一覧の `gate_state` は、止める操作で止まっていることを示す
+
+#### Scenario: 2回止める
+- **WHEN** 関門が止まっているときに、止める操作をもう一度求める
+- **THEN** 204が返り、関門は止まったままである
+
+### Requirement: 関門を広げる操作を持たない
+APIは、次の操作を持ってはならない（MUST NOT）。関門の再開、下がった段階の戻し、`merge` と `merge_observe` の書き換え、`<inbox.merge_gate>` の書き換えである。
+プロジェクトの追加で足す項目に、APIは `merge` と `merge_observe` を書いてはならない（MUST NOT）。
+
+#### Scenario: Web表示から足したプロジェクト
+- **WHEN** APIで `gh:uskanda/notes` を追加する
+- **THEN** 足される項目に `merge` は無く、そのプロジェクトで関門はマージしない
+
+#### Scenario: 再開を求める
+- **WHEN** 関門が止まっているときに、`POST /v1/gate/resume` を送る
+- **THEN** 404が返り、関門は止まったままである
