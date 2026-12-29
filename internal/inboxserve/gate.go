@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -636,8 +637,12 @@ func (s *Server) gateFollow(ctx context.Context, gj GateJudger, rs *gateRounds, 
 			if !s.gateLimited(ref.Kind(), now) && ctx.Err() == nil {
 				settled, failed = s.gateSettled(ctx, ref, m, now)
 			}
-			if failed && !m.Failed && s.gateDemote(ctx, m, configured, gatestate.CauseBaseCI, "") {
-				lowered = true
+			if failed && !m.Failed {
+				again, kept := s.gateDemote(ctx, m, configured, gatestate.CauseBaseCI, "")
+				lowered = lowered || again
+				// A failure the state does not keep must be read once more, by the service that starts next: the
+				// merge stays one that is waited on.
+				settled = settled && kept
 			}
 			if settled {
 				if err := g.State.Settle(m); err != nil {
@@ -696,10 +701,64 @@ func (s *Server) gateLimited(kind string, now time.Time) bool {
 	return now.Before(s.Gate.limited[kind])
 }
 
-// reverted finds, in the message of a commit, the commits git says it reverts: git revert writes "This reverts commit
-// <hash>." for a commit and "This reverts commit <hash>, reversing changes made to <hash>." for a merge commit (V76).
-// The revert of a revert names the revert, so it brings no merge back into question.
-var reverted = regexp.MustCompile(`This reverts commit ([0-9A-Za-z]+)`)
+// The words that say, in the message of a commit on a base branch, what the commit reverts.
+var (
+	// git revert writes "This reverts commit <hash>." for a commit, "This reverts commit <hash>, reversing changes made
+	// to <hash>." for a merge commit, and a shortened hash with --reference (V76). GitHub's revert of a pull request
+	// that was merged by squash writes the first of them (V78). The revert of a revert names the revert, so it brings
+	// no merge back into question.
+	reverted = regexp.MustCompile(`This reverts commit ([0-9A-Za-z]+)`)
+	// GitLab's revert of a merge request names the merge request, and no commit (V78).
+	revertedMR = regexp.MustCompile(`This reverts merge request !([0-9]+)`)
+	// GitHub's revert of a pull request that was merged with a merge commit names nothing in its commit (V78). It is
+	// made on a branch revert-<number>-<branch>, which the merge commit of the revert names.
+	revertedPR = regexp.MustCompile(`(?m)^Merge pull request #[0-9]+ from [^\s/]+/revert-([0-9]+)-`)
+)
+
+// gateShortHash is the least length of a shortened hash that is taken for the commit it starts: the shortest git writes.
+const gateShortHash = 7
+
+// revertsMerge reports whether message, of a commit on the base branch of a project on the forge of kind, says that
+// the commit reverts the merge m: by the commit the merge put on the base branch, by the commit of the change request
+// that was merged, or by the number of the change request in the words of that forge. A word that is not written by
+// git or by the forge, as a person may write one, is not counted.
+func revertsMerge(kind, message string, m gatestate.Merge) bool {
+	for _, named := range reverted.FindAllStringSubmatch(message, -1) {
+		for _, sha := range []string{m.Landed, m.SHA} {
+			if sha != "" && (named[1] == sha || shortFor(named[1], sha)) {
+				return true
+			}
+		}
+	}
+	var numbered *regexp.Regexp
+	switch kind {
+	case forge.GitHub:
+		numbered = revertedPR
+	case forge.GitLab:
+		numbered = revertedMR
+	default:
+		return false
+	}
+	for _, named := range numbered.FindAllStringSubmatch(message, -1) {
+		if n, err := strconv.Atoi(named[1]); err == nil && n == m.CR {
+			return true
+		}
+	}
+	return false
+}
+
+// shortFor reports whether short is a shortened form of the commit hash sha.
+func shortFor(short, sha string) bool {
+	if len(short) < gateShortHash || len(short) >= len(sha) {
+		return false
+	}
+	for _, r := range short {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return false
+		}
+	}
+	return strings.EqualFold(sha[:len(short)], short)
+}
 
 // gateReverts reads the base branch b for commits that revert a merge the gate made on it, and lowers the level of
 // the project for each merge so reverted, once. The branch is read from GateRevertSlack before the oldest merge
@@ -733,16 +792,14 @@ func (s *Server) gateReverts(ctx context.Context, key string, b *gateBranch, now
 	g.mu.Unlock()
 	// The oldest commit first: of two that revert one merge, the first is the one kept.
 	for _, commit := range slices.Backward(commits) {
-		for _, named := range reverted.FindAllStringSubmatch(commit.Message, -1) {
-			for i := range b.merges {
-				m := &b.merges[i]
-				if m.Reverted != "" || (named[1] != m.Landed && named[1] != m.SHA) {
-					continue
-				}
-				m.Reverted = commit.SHA
-				if s.gateDemote(ctx, *m, b.configured, gatestate.CauseRevert, commit.SHA) {
-					lowered = true
-				}
+		for i := range b.merges {
+			m := &b.merges[i]
+			if m.Reverted != "" || !revertsMerge(b.ref.Kind(), commit.Message, *m) {
+				continue
+			}
+			m.Reverted = commit.SHA
+			if again, _ := s.gateDemote(ctx, *m, b.configured, gatestate.CauseRevert, commit.SHA); again {
+				lowered = true
 			}
 		}
 	}
@@ -752,9 +809,10 @@ func (s *Server) gateReverts(ctx context.Context, key string, b *gateBranch, now
 // gateDemote lowers the level of the project of the merge m, whose merge is configured, by one step for cause: the
 // CI of what m put on the base branch failed, or the commit by reverted m. The state directory keeps the level and
 // that m was counted; the audit log and the devices are told once, when a level was lowered. A project that is at
-// never already is lowered no further. It reports whether the state must be read again: the level was lowered, or
-// could not be kept, and the gate is then stopped, since it must not go on at the level it meant to leave.
-func (s *Server) gateDemote(ctx context.Context, m gatestate.Merge, configured config.Merge, cause, by string) bool {
+// never already is lowered no further. It reports whether the state must be read again (again): the level was
+// lowered, or could not be kept, and the gate is then stopped, since it must not go on at the level it meant to
+// leave. kept is whether the state directory keeps that m was counted for cause.
+func (s *Server) gateDemote(ctx context.Context, m gatestate.Merge, configured config.Merge, cause, by string) (again, kept bool) {
 	g := s.Gate
 	project := gatestate.ProjectOf(m.Ref)
 	d, err := g.State.Demote(m, configured, cause, by)
@@ -763,10 +821,10 @@ func (s *Server) gateDemote(ctx context.Context, m gatestate.Merge, configured c
 		g.mu.Lock()
 		g.broken = true
 		g.mu.Unlock()
-		return true
+		return true, false
 	}
 	if d == nil {
-		return false
+		return false, true
 	}
 	s.logf("gate: the level of %s is lowered from %s to %s: %s after the merge of %s", project, d.From, d.Level, cause, m.Ref)
 	if s.Audit != nil {
@@ -783,7 +841,7 @@ func (s *Server) gateDemote(ctx context.Context, m gatestate.Merge, configured c
 		s.GateNotify.GateDemoted(c, inboxapi.GateDemotion{Ref: project, Configured: string(configured), Level: d.Level, Cause: cause,
 			Issue: m.Ref, Number: m.CR, At: d.At}, d.From)
 	}
-	return true
+	return true, true
 }
 
 // gateSettled reads the CI of what the merge m put on the base branch: whether it has ended, and whether a check of
@@ -852,7 +910,9 @@ func (s *Server) gateMerged(ctx context.Context, gj GateJudger, refText, title s
 		}
 	}
 	if ci := s.CI[ref.Kind()]; landed == "" && ci != nil && j.Base != "" {
-		// The forge names no commit: the head of the base branch stands in. A later commit's CI covers the merge too.
+		// The forge names no commit: the head of the base branch stands in. A later commit's CI covers the merge too,
+		// and a check of it that failed lowers the level as one of the merge's own commit would: the base branch broke
+		// after the merge either way, and the gate falls to the stricter side.
 		var err error
 		if landed, err = ci.BranchHead(c, ref.Owner, ref.Repo, j.Base); err != nil {
 			s.logf("gate: the head of %s after the merge of %s: %v", j.Base, refText, err)

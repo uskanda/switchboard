@@ -1092,7 +1092,7 @@ inbox:
 The gate lowers the level of a project by one step when a merge it made there went wrong: `always` becomes `auto`, and `auto` becomes `never`. Two things lower it.
 
 - The CI failed on the commit a merge of the gate put on the base branch. A failure and a timeout count; a cancelled check does not
-- A commit that reverts a merge of the gate reached the base branch within 7 days of the merge. The gate counts a commit whose message has `This reverts commit <hash>`, which is what `git revert` writes
+- A commit that reverts a merge of the gate reached the base branch within 7 days of the merge. The gate counts what `git revert` writes, and what the revert buttons of GitHub and GitLab write
 
 A merge is counted once for each of the two. A scheduled check that fails lowers nothing.
 
@@ -1120,7 +1120,13 @@ gh:you/site goes by its configured merge again (the gate had lowered it from alw
 
 The merge that lowered the level does not lower it again after that. For a project that is not lowered, the command changes nothing and names the projects that are. The audit log keeps the restore as `gate.restored`.
 
-The gate reads a base branch every 10 minutes, so a revert can take about 10 minutes to lower the level. While the gate is stopped it reads neither the CI nor the base branch; once resumed it reads them, and counts a revert made within 7 days of the merge. Whether the commit a forge's own revert button makes is counted has not been checked against a real forge (V78 in `docs/ROADMAP.md`).
+The gate reads a base branch every 10 minutes, so a revert can take about 10 minutes to lower the level. While the gate is stopped it reads neither the CI nor the base branch; once resumed it reads them, and counts a revert made within 7 days of the merge. The gate counts three kinds of commit as a revert:
+
+- A commit whose message has `This reverts commit <hash>`, which is what `git revert` writes. The hash names the commit the gate's merge put on the base branch, or the commit of the PR/MR it merged. A shortened hash of 7 characters or more will do
+- In a GitLab project, a commit whose message has `This reverts merge request !<number>`, which is what GitLab's revert button writes
+- In a GitHub project, a merge commit that starts with `Merge pull request #<number> from <owner>/revert-<number>-<branch>`. This is what reaches the base branch when the pull request that GitHub's revert button opened is merged with a merge commit
+
+A revert a person worded another way is not counted. On GitHub, a revert pull request merged by squash or rebase may not be counted either: the commit that reaches the base branch does not name the original pull request. In that case stop the gate with `switchboard inbox gate stop`, or lower `merge` in the config yourself. V78 in `docs/ROADMAP.md` has what the forges write.
 
 #### Reading the record
 
