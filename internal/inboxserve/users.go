@@ -164,6 +164,12 @@ func (s *Server) visible(ctx context.Context, in *inboxapi.Inbox) *inboxapi.Inbo
 			out.AutoMergeResults = append(out.AutoMergeResults, a)
 		}
 	}
+	out.GateResults = nil
+	for _, g := range in.GateResults {
+		if s.Users.sees(ctx, sess, g.Ref) {
+			out.GateResults = append(out.GateResults, g)
+		}
+	}
 	return &out
 }
 

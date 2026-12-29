@@ -1,7 +1,7 @@
-// Package gatelog keeps what the merge gate decided in the projects that only record (merge_observe, ADR-089): one
-// line a verdict, in a file of the state directory. The owner reads them with switchboard inbox gate report before
-// letting the gate merge. A record holds the issue, the change request, the commit, the level and the verdict, and
-// no text of the issue or the change.
+// Package gatelog keeps what the merge gate decided (ADR-089): one line a verdict, in a file of the state directory.
+// The owner reads them with switchboard inbox gate report, before letting the gate merge in a project that only
+// records (merge_observe) and after. A record holds the issue, the change request, the commit, the level and the
+// verdict, and no text of the issue or the change.
 package gatelog
 
 import (
@@ -28,7 +28,8 @@ const (
 )
 
 // Record is one verdict of the gate: when, on which issue, change request and commit, at which level of the
-// project's merge, and what. Reason is why the gate would not merge, empty for Merge.
+// project's merge, and what. Reason is why the gate would not merge, empty for Merge. Merged says that the gate
+// merged the change request then; a Merge without it is one the gate would make in a project that only records.
 type Record struct {
 	At      time.Time `json:"at"`
 	Ref     string    `json:"ref"`
@@ -37,6 +38,7 @@ type Record struct {
 	Level   string    `json:"level"`
 	Verdict string    `json:"verdict"`
 	Reason  string    `json:"reason,omitempty"`
+	Merged  bool      `json:"merged,omitempty"`
 }
 
 // Log adds records. It is safe for concurrent use.

@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "@/App";
@@ -34,7 +35,7 @@ function at(path: string) {
   );
 }
 
-type Gate = { level: string; verdict: string; reason?: string; at: string };
+type Gate = { level: string; verdict: string; reason?: string; detail?: string; at: string };
 
 const done = {
   project: "o/r", url: "https://github.test/o/r/issues/12", waiting_since: null, question: "?", reason: "",
@@ -76,12 +77,20 @@ describe("the merge gate on the page of one issue", () => {
     expect(note).toHaveTextContent("条件はそろっていますが、記録だけにしています。");
   });
 
-  it("says that the gate merges when its verdict is to merge", async () => {
+  it("says that the gate merged when its verdict is a merge", async () => {
     serve({ level: "always", verdict: "merge", at: new Date().toISOString() });
     at(page);
     const note = await screen.findByRole("note", { name: "マージの関門" });
-    expect(note).toHaveTextContent("条件がそろいました。マージします。");
+    expect(note).toHaveTextContent("関門がマージしました。");
     expect(note).not.toHaveTextContent("マージしません");
+  });
+
+  it("shows what the forge said when it refused the merge, as the forge's words", async () => {
+    serve({ level: "always", verdict: "hold", reason: "refused", detail: "At least 1 approving review is required.", at: new Date().toISOString() });
+    at(page);
+    const note = await screen.findByRole("note", { name: "マージの関門" });
+    expect(note).toHaveTextContent("フォージがマージを断りました。");
+    expect(note).toHaveTextContent("フォージの答え：At least 1 approving review is required.");
   });
 
   it("shows nothing of the gate on an issue without one", async () => {
@@ -106,6 +115,120 @@ describe("the merge gate on the page of one issue", () => {
     expect(note).toHaveTextContent("Not merging");
     expect(note).toHaveTextContent("The CI has not finished.");
     expect(screen.getAllByRole("button", { name: "Merge PR #48" }).length).toBeGreaterThan(0);
+  });
+});
+
+const result = { ref: "gh:o/r#12", number: 48, sha: "abc1234def", level: "auto", at: "2026-11-01T09:00:00Z" };
+
+/** listing answers the listing with the state of the gate and what it merged, and the settings' own reads. */
+function listing(gate_state: { running: boolean; stopped?: string } | undefined, more: Record<string, Answer> = {}, gate_results: (typeof result)[] = []) {
+  answer({
+    "GET /api/inbox": { status: 200, body: { items: [], errors: [], fetched_at: "", gate_state, gate_results } },
+    "GET /api/instructions": { status: 200, body: { host: "desk", items: [] } },
+    "GET /api/projects": { status: 200, body: { host: "desk", projects: [] } },
+    ...more,
+  });
+}
+
+describe("what the merge gate merged", () => {
+  it("is told once, with the change request, the level and the commit", async () => {
+    listing({ running: true }, {}, [result]);
+    const first = at("/");
+    const told = await screen.findByText("関門がPR #48をマージしました");
+    expect(told.closest("li")).toHaveTextContent("段階 auto、コミット abc1234");
+    first.unmount();
+    // The next visit names the same merge: it is not told again.
+    at("/");
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("関門がPR #48をマージしました")).toBeNull();
+  });
+
+  it("is told in English when the language is English", async () => {
+    setLanguageChoice("en");
+    listing({ running: true }, {}, [result]);
+    at("/");
+    const told = await screen.findByText("The merge gate merged PR #48");
+    expect(told.closest("li")).toHaveTextContent("Level auto, commit abc1234");
+  });
+});
+
+describe("the merge gate on the settings page", () => {
+  it("stops the gate after asking, and says how it is resumed", async () => {
+    listing({ running: true }, { "POST /api/gate/stop": { status: 204 } });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    expect(section).toHaveTextContent("関門は動いています。");
+    await userEvent.click(within(section).getByRole("button", { name: "関門を止める" }));
+    const dialog = await screen.findByRole("dialog", { name: "関門を止めますか？" });
+    expect(dialog).toHaveTextContent("switchboard inbox gate resume");
+    // Nothing is sent before the person confirms.
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
+    await userEvent.click(within(dialog).getByRole("button", { name: "止める" }));
+    await screen.findByText("関門を止めました");
+    const post = vi.mocked(fetch).mock.calls.find(([input]) => input === "/api/gate/stop");
+    expect(post?.[1]).toMatchObject({ method: "POST", headers: { "Content-Type": "application/json" } });
+  });
+
+  it("backs out of the stop without sending anything", async () => {
+    listing({ running: true });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    await userEvent.click(within(section).getByRole("button", { name: "関門を止める" }));
+    const dialog = await screen.findByRole("dialog", { name: "関門を止めますか？" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "やめる" }));
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => input === "/api/gate/stop")).toBe(false);
+  });
+
+  it("shows a stopped gate with the command that resumes it, and no way to resume it on the page", async () => {
+    listing({ running: false, stopped: "manual" });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    expect(section).toHaveTextContent("関門は止まっています。");
+    expect(section).toHaveTextContent("switchboard inbox gate resume");
+    expect(within(section).queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["config", "設定（inbox.merge_gate.enabled）で止めてあります。"],
+    ["shared_inbox", "グループと共有する受信箱では、関門はマージしません。"],
+    ["state", "状態のファイルを読めないため、止まっています。"],
+  ])("says why the gate is off for %s", async (stopped, text) => {
+    listing({ running: false, stopped });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    expect(section).toHaveTextContent(text);
+    expect(within(section).queryByRole("button")).toBeNull();
+  });
+
+  it("is not shown when no project is one the gate covers", async () => {
+    listing(undefined);
+    at("/settings");
+    await screen.findByRole("heading", { level: 1, name: "設定" });
+    await screen.findByRole("heading", { level: 2, name: "表示" });
+    expect(screen.queryByRole("region", { name: "マージの関門" })).toBeNull();
+  });
+
+  it("is in English when the language is English", async () => {
+    setLanguageChoice("en");
+    listing({ running: true }, { "POST /api/gate/stop": { status: 204 } });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "Merge gate" });
+    expect(section).toHaveTextContent("The gate is running.");
+    await userEvent.click(within(section).getByRole("button", { name: "Stop the gate" }));
+    const dialog = await screen.findByRole("dialog", { name: "Stop the gate?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
+    await screen.findByText("The gate is stopped");
+  });
+
+  it("says so when the stop fails", async () => {
+    listing({ running: true }, { "POST /api/gate/stop": { status: 500, body: { code: "invalid", message: "the stop could not be kept in the state directory" } } });
+    at("/settings");
+    const section = await screen.findByRole("region", { name: "マージの関門" });
+    await userEvent.click(within(section).getByRole("button", { name: "関門を止める" }));
+    const dialog = await screen.findByRole("dialog", { name: "関門を止めますか？" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "止める" }));
+    await screen.findByText("関門を止められませんでした");
   });
 });
 

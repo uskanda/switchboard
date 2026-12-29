@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,10 +58,172 @@ func TestTheGateMergesADoneThatMeetsEveryCondition(t *testing.T) {
 		w := newWorld(t)
 		ref := gated(w, 50, level)
 		j := judge(t, w, ref, nil)
-		want := GateJudgment{Level: level, Merge: true, CR: 9, SHA: "abc"}
+		by := gate.RulesNotAsked
+		if level == config.MergeAuto {
+			by = gate.RulesAbsent
+		}
+		want := GateJudgment{Level: level, Merge: true, CR: 9, SHA: "abc", Base: "main",
+			Basis:  gate.Basis{Rules: by, Files: 1, Lines: 4, Passed: 1},
+			Review: GateReview{Blocking: 0, Floor: marker.No, Critical: marker.No, Single: marker.Yes}}
 		if *j != want {
 			t.Errorf("%s: judgment = %+v, want %+v", level, *j, want)
 		}
+	}
+}
+
+func gateMerge(t *testing.T, w *world, ref forge.IssueRef, reads *GateReads) *GateJudgment {
+	t.Helper()
+	p, _ := w.b.project(ref.Kind(), ref.Owner, ref.Repo)
+	j, err := w.b.GateMerge(ctx, GateSource{CI: w.f, Changes: w.f, Reads: reads}, w.f, ref, p.MergeLevel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// The gate merges the change request of a done that meets every condition, at the commit of the done post, and
+// marks a draft ready first, as the merge a person presses does.
+func TestTheGateMergesTheChangeRequestAtTheDoneCommit(t *testing.T) {
+	w := newWorld(t)
+	ref := gated(w, 50, config.MergeAlways)
+	w.f.SetChange("o", "r", 9, fake.Change{Draft: true, Head: "abc", Base: "main"})
+	j := gateMerge(t, w, ref, nil)
+	if !j.Merge || !j.Merged || j.Reason != "" || j.CR != 9 || j.SHA != "abc" {
+		t.Fatalf("judgment = %+v, want a merge that was made", *j)
+	}
+	if c, _ := w.f.ChangeState("o", "r", 9); !c.Merged || c.Draft {
+		t.Fatalf("change = %+v, want it merged", c)
+	}
+	// The issue is left as it was: its labels and comments are not the gate's to change.
+	if ls := w.f.Labels(ref); len(ls) != 1 || ls[0] != "agent:done" || len(w.f.CommentsOf(ref)) != 2 {
+		t.Fatalf("the issue changed: labels %v, %d comments", ls, len(w.f.CommentsOf(ref)))
+	}
+}
+
+// What the gate kept of earlier reads does not stand in for the reads before a merge: a change that came after
+// them holds the merge.
+func TestTheGateReadsEverythingAgainBeforeItMerges(t *testing.T) {
+	for name, change := range map[string]func(w *world, ref forge.IssueRef) string{
+		"a file of the floor in the change": func(w *world, ref forge.IssueRef) string {
+			w.f.SetChangeFiles("o", "r", 9, forge.ChangeSet{Base: "main", Head: "abc", Files: []forge.ChangedFile{{Path: ".github/workflows/ci.yml", Added: 1}}})
+			return gate.Floor
+		},
+		"rules the base branch got since": func(w *world, ref forge.IssueRef) string {
+			w.f.SetBranchFile("o", "r", "main", mergerules.Path, []byte(`{"human_paths":["src"]}`))
+			return gate.HumanPaths
+		},
+		"a comment of a trusted person": func(w *world, ref forge.IssueRef) string {
+			w.f.AddComment(ref, "Wait, do not merge this yet.", w.me)
+			return gate.Instruction
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			ref := gated(w, 50, config.MergeAuto)
+			reads := NewGateReads()
+			p, _ := w.b.project(ref.Kind(), ref.Owner, ref.Repo)
+			first, err := w.b.GateJudge(ctx, GateSource{CI: w.f, Changes: w.f, Reads: reads}, ref, p.MergeLevel(), "same")
+			if err != nil || !first.Merge {
+				t.Fatalf("before the change: %+v, %v", first, err)
+			}
+			want := change(w, ref)
+			j := gateMerge(t, w, ref, reads)
+			if j.Merge || j.Merged || j.Reason != want {
+				t.Fatalf("judgment = %+v, want a hold for %s", *j, want)
+			}
+			if c, _ := w.f.ChangeState("o", "r", 9); c.Merged {
+				t.Fatal("the change request was merged")
+			}
+		})
+	}
+}
+
+// A refusal of the forge is a hold with its reason: a head that moved, a refusal with what the forge said, a token
+// that may not merge.
+func TestAForgeThatRefusesTheGatesMergeHoldsTheChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fail   error
+		reason string
+		detail string
+	}{
+		{"the head moved", forge.ErrHeadMoved, gate.Pushed, ""},
+		{"the forge refuses", &forge.NotMergeableError{Reason: "At least 1 approving review is required."}, gate.Refused, "At least 1 approving review is required."},
+		{"the token may not merge", forge.ErrForbidden, gate.Forbidden, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			ref := gated(w, 50, config.MergeAlways)
+			w.f.FailMerge = tc.fail
+			j := gateMerge(t, w, ref, nil)
+			if j.Merge || j.Merged || j.Reason != tc.reason || j.Detail != tc.detail {
+				t.Fatalf("judgment = %+v, want a hold for %s (%q)", *j, tc.reason, tc.detail)
+			}
+		})
+	}
+	// Anything else is an error. The judgment to merge comes with it, not marked as merged: whoever called may ask
+	// the forge what became of the change request.
+	w := newWorld(t)
+	ref := gated(w, 50, config.MergeAlways)
+	w.f.FailMerge = errors.New("connection reset")
+	p, _ := w.b.project(ref.Kind(), ref.Owner, ref.Repo)
+	j, err := w.b.GateMerge(ctx, GateSource{CI: w.f, Changes: w.f}, w.f, ref, p.MergeLevel())
+	if err == nil || j == nil || !j.Merge || j.Merged || j.CR != 9 || j.SHA != "abc" {
+		t.Fatalf("judgment = %+v, %v, want an error with the judgment to merge", j, err)
+	}
+}
+
+// The reason a forge gives for a refusal is shown to a person: it is kept to one short line.
+func TestTheForgesReasonIsKeptShort(t *testing.T) {
+	w := newWorld(t)
+	ref := gated(w, 50, config.MergeAlways)
+	long := "Required status check \"verify\" is expected.\nsecond line\twith a tab " + strings.Repeat("x", 600)
+	w.f.FailMerge = &forge.NotMergeableError{Reason: long}
+	j := gateMerge(t, w, ref, nil)
+	if j.Reason != gate.Refused || len([]rune(j.Detail)) > 200 || strings.ContainsAny(j.Detail, "\n\t") || !strings.HasPrefix(j.Detail, "Required status check") {
+		t.Fatalf("detail = %q", j.Detail)
+	}
+}
+
+// The record the gate leaves on the change request it merged names the level, the commit, how the rules bore on
+// the change, the review's answer and the CI, and ends in a marker that says the gate wrote it. It quotes nothing a
+// run or a person wrote.
+func TestTheGatesRecordNamesWhatTheMergeRestedOn(t *testing.T) {
+	w := newWorld(t)
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	j := &GateJudgment{Level: config.MergeAuto, Merge: true, Merged: true, CR: 9, SHA: "abc1234def",
+		Basis:  gate.Basis{Rules: gate.RulesWithin, Files: 3, Lines: 120, Passed: 4},
+		Review: GateReview{Blocking: 0, Floor: marker.No, Critical: marker.No, Single: marker.Yes}}
+	ref := forge.IssueRef{Forge: forge.GitHub, Owner: "o", Repo: "r", Number: 50}
+	body := w.b.GateNote(ref, j, at)
+	for _, want := range []string{"merge gate", "`auto`", "`abc1234def`", "within the project's rules", "3 files", "120 lines",
+		"blocking=0 floor=no critical=no single=yes", "4 checks passed", "pull request"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the record lacks %q:\n%s", want, body)
+		}
+	}
+	m, ok := marker.Parse(body)
+	if !ok || m.State != marker.Gate || m.Reason != marker.Merged || m.SHA != "abc1234def" || m.CR != 9 || m.Host != "here" || !m.At.Equal(at) || !m.Transient() {
+		t.Fatalf("marker = %+v, %v", m, ok)
+	}
+
+	// Without CI the record says the agent's own verification stood in; always says the rules were not asked.
+	j.Level, j.Basis = config.MergeAlways, gate.Basis{Rules: gate.RulesNotAsked, Files: 1, Lines: 1, Verified: true}
+	body = w.b.GateNote(forge.IssueRef{Forge: forge.GitLab, Owner: "g", Repo: "p", Number: 7}, j, at)
+	for _, want := range []string{"`always`", "not read at this level", "1 file,", "1 line", "no check", "verify command", "merge request"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the record lacks %q:\n%s", want, body)
+		}
+	}
+
+	// In Japanese when the comments are.
+	w.b.Config.Comments.Language = "ja"
+	body = w.b.GateNote(ref, j, at)
+	if !strings.Contains(body, "関門") || !strings.Contains(body, "`always`") {
+		t.Errorf("the Japanese record:\n%s", body)
+	}
+	if m, ok := marker.Parse(body); !ok || m.State != marker.Gate {
+		t.Fatalf("the Japanese record has no marker: %v", ok)
 	}
 }
 

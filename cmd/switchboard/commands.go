@@ -35,6 +35,8 @@ func init() {
 	cli.Register("inbox serve", inboxServe)
 	cli.Register("inbox gate status", inboxGateStatus)
 	cli.Register("inbox gate report", inboxGateReport)
+	cli.Register("inbox gate stop", inboxGateSwitch("stop", gateStop))
+	cli.Register("inbox gate resume", inboxGateSwitch("resume", gateResume))
 	cli.Register("inbox", inboxList)
 	cli.Register("show", inboxShow)
 	cli.Register("reply", inboxReply)

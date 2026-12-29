@@ -15,6 +15,7 @@ import (
 	"github.com/uskanda/switchboard/internal/forge/fake"
 	"github.com/uskanda/switchboard/internal/gate"
 	"github.com/uskanda/switchboard/internal/gatelog"
+	"github.com/uskanda/switchboard/internal/gatestate"
 	"github.com/uskanda/switchboard/internal/inbox"
 	"github.com/uskanda/switchboard/internal/marker"
 	"github.com/uskanda/switchboard/internal/state"
@@ -49,21 +50,47 @@ type gateWorld struct {
 	dir   state.Dir
 	audit *auditLog
 	now   time.Time
+	store *gatestate.Store
+	push  *gatePushes
+}
+
+// gatePushes is a GateNotifier that keeps what it was told.
+type gatePushes struct {
+	mu   sync.Mutex
+	sent []gatePush
+}
+
+type gatePush struct {
+	result inboxapi.GateResult
+	title  string
+}
+
+func (p *gatePushes) GateMerged(_ context.Context, r inboxapi.GateResult, title string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = append(p.sent, gatePush{r, title})
+}
+
+func (p *gatePushes) all() []gatePush {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]gatePush(nil), p.sent...)
 }
 
 func green(name string) forge.Check {
 	return forge.Check{Name: name, Done: true, Conclusion: forge.Success}
 }
 
-// withGate is withMerges with a merge gate: the project gh:o/r is merged at level, and the done issue gh:o/r#50 meets
-// every condition of the gate. Its pull request 9 is open on main at "abc", reviewed, with one ordinary file, and
-// the CI of the commit and of main passed.
+// withGate is withMerges with a merge gate over a project that only records: the project gh:o/r has merge level and
+// merge_observe, and the done issue gh:o/r#50 meets every condition of the gate. Its pull request 9 is open on main
+// at "abc", reviewed, with one ordinary file, and the CI of the commit and of main passed.
 func withGate(t *testing.T, level config.Merge) *gateWorld {
 	t.Helper()
 	w := &gateWorld{issuesWorld: withMerges(t), dir: state.Dir{Path: t.TempDir()}, audit: &auditLog{},
-		now: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}
+		now: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC), push: &gatePushes{}}
 	w.cfg.TrustedAuthors.GitHub = []string{"me"}
 	w.cfg.Projects[0].Merge = level
+	w.cfg.Projects[0].MergeObserve = true
 	w.cfg.Projects[0].BaseBranch = "main"
 	zero := 0
 	w.gh.PostAs = "bot"
@@ -78,8 +105,17 @@ func withGate(t *testing.T, level config.Merge) *gateWorld {
 	w.srv.Now = func() time.Time { return w.now }
 	w.srv.CI = map[string]forge.CI{forge.GitHub: w.gh, forge.GitLab: w.gl}
 	w.srv.Audit = w.audit
-	w.srv.Gate = &Gate{Changes: map[string]forge.Changes{forge.GitHub: w.gh, forge.GitLab: w.gl}, Log: gatelog.Open(w.dir)}
+	w.restart()
+	w.srv.GateNotify = w.push
 	return w
+}
+
+// restart gives the service the gate of one that just started: it knows only what the state directory keeps.
+func (w *gateWorld) restart() {
+	w.store = gatestate.Open(w.dir)
+	w.store.Now = func() time.Time { return w.now }
+	w.srv.Gate = &Gate{Changes: map[string]forge.Changes{forge.GitHub: w.gh, forge.GitLab: w.gl}, Log: gatelog.Open(w.dir),
+		State: w.store, Records: map[string]forge.MergeRecords{forge.GitHub: w.gh, forge.GitLab: w.gl}, PerDay: 10}
 }
 
 // round lists the forges and lets the gate judge that listing, as RunGate does after each listing.
@@ -115,8 +151,8 @@ func (w *gateWorld) records(t *testing.T) []gatelog.Record {
 	return recs
 }
 
-// In this version the gate only records: a change that meets every condition is held for observe, and the record
-// says the gate would merge it.
+// In a project that only records, a change that meets every condition is held for observe, and the record says the
+// gate would merge it.
 func TestAChangeTheGateWouldMergeIsRecordedAndHeld(t *testing.T) {
 	w := withGate(t, config.MergeAuto)
 	if g := w.gate(t); g == nil || g.Level != "auto" || g.Verdict != inboxapi.GateHold || g.Reason != NotJudged {
@@ -133,7 +169,10 @@ func TestAChangeTheGateWouldMergeIsRecordedAndHeld(t *testing.T) {
 		t.Fatalf("records = %+v, want %+v", recs, want)
 	}
 	if c, _ := w.gh.ChangeState("o", "r", 9); c.Merged {
-		t.Fatal("the gate merged the pull request; this version only records")
+		t.Fatal("the gate merged the pull request of a project that only records")
+	}
+	if in := w.list(t); len(in.GateResults) != 0 || len(w.push.all()) != 0 {
+		t.Fatalf("a project that only records: gate_results = %+v, %d notification(s)", in.GateResults, len(w.push.all()))
 	}
 	if st := w.list(t).GateState; st == nil || !st.Running || st.Stopped != "" {
 		t.Fatalf("gate_state = %+v, want running", st)
@@ -247,7 +286,7 @@ func TestARestartDoesNotRecordTheSameVerdictAgain(t *testing.T) {
 	w.round(t)
 	first := w.now
 	w.now = w.now.Add(time.Hour)
-	w.srv.Gate = &Gate{Changes: w.srv.Gate.Changes, Log: gatelog.Open(w.dir)}
+	w.restart()
 	c, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w.srv.Interval = time.Hour

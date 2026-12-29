@@ -7,7 +7,10 @@ import (
 	"github.com/uskanda/switchboard/internal/forge"
 )
 
-var _ forge.Merges = (*Forge)(nil)
+var (
+	_ forge.Merges       = (*Forge)(nil)
+	_ forge.MergeRecords = (*Forge)(nil)
+)
 
 // Change is the state of one pull request (merge request) as the merge sees it.
 type Change struct {
@@ -23,6 +26,11 @@ type Change struct {
 	Computing bool
 	// Base is the branch it targets, which ChangeRequestHead reports.
 	Base string
+	// Lands is the commit a merge of it puts at the head of Base, which MergedCommit then names and BranchHead
+	// follows; without it a merge names no commit.
+	Lands string
+	// Notes are the comments NoteChangeRequest posted on it, in order.
+	Notes []string
 }
 
 func changeKey(owner, repo string, number int) string {
@@ -73,6 +81,54 @@ func (f *Forge) MergeChangeRequest(_ context.Context, owner, repo string, number
 		return &forge.NotMergeableError{Reason: "Pull Request is not mergeable"}
 	}
 	c.Draft, c.Merged = false, true
+	f.mergeCalls++
+	defer func() { f.FailAfterMerge = nil }()
+	if c.Lands != "" && c.Base != "" {
+		s := f.ciState()
+		if s.branches == nil {
+			s.branches = map[string]string{}
+		}
+		s.branches[owner+"/"+repo+":"+c.Base] = c.Lands
+	}
+	return f.FailAfterMerge
+}
+
+// Merges is how many change requests MergeChangeRequest merged.
+func (f *Forge) Merges() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mergeCalls
+}
+
+// MergedCommit implements forge.MergeRecords. FailMergedCommit, when set, is returned instead.
+func (f *Forge) MergedCommit(_ context.Context, owner, repo string, number int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.FailMergedCommit != nil {
+		return "", f.FailMergedCommit
+	}
+	c, ok := f.changes[changeKey(owner, repo, number)]
+	switch {
+	case !ok:
+		return "", forge.ErrNotFound
+	case !c.Merged:
+		return "", fmt.Errorf("fake: #%d: %w", number, forge.ErrNotMerged)
+	}
+	return c.Lands, nil
+}
+
+// NoteChangeRequest implements forge.MergeRecords. FailNote, when set, is returned instead.
+func (f *Forge) NoteChangeRequest(_ context.Context, owner, repo string, number int, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.FailNote != nil {
+		return f.FailNote
+	}
+	c, ok := f.changes[changeKey(owner, repo, number)]
+	if !ok {
+		return forge.ErrNotFound
+	}
+	c.Notes = append(c.Notes, body)
 	return nil
 }
 

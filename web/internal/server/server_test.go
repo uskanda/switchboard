@@ -33,6 +33,8 @@ type fakeInbox struct {
 	// later makes a merge wait for the fix of a conflict; cancelled lists the cancels of such merges.
 	later     bool
 	cancelled []string
+	// stopped counts the stops of the merge gate passed on.
+	stopped int
 	// statusOf are the issues and commits whose merge status was asked for.
 	statusOf []inboxapi.MergeRequest
 	err      error

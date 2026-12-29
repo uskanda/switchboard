@@ -16,6 +16,8 @@
 // passed, and origin=outside when its commit was pushed from outside switchboard. The note a review run leaves
 // (state=note reason=review) names the commit and the change request it read (sha=, cr=) and result=<ok|error>; with
 // result=ok it also carries blocking=<count> floor=<yes|no> critical=<yes|no|unsure> single=<yes|no> (ADR-089).
+// The record the inbox service's merge gate leaves on a change request it merged carries state=gate reason=merged
+// with sha= and cr= (ADR-089).
 // Unknown keys are ignored, so that a newer version's marker still parses.
 package marker
 
@@ -132,12 +134,19 @@ const (
 	// Checked marks what a scheduled check wrote: the body of its issue, or a comment there. It changes no state, and
 	// the text holds output of commands: a run takes it as data.
 	Checked = "check"
+	// Gate marks the record the merge gate of the inbox service leaves on a change request it merged, with reason
+	// Merged, the commit and the change request (ADR-089). It is on the change request, not on an issue, and says
+	// nothing to a run.
+	Gate = "gate"
 )
+
+// Merged is the reason of a Gate marker.
+const Merged = "merged"
 
 // Transient reports whether m marks a post that says nothing about why an issue waits or how a run ended: the claim
 // of a run, its progress comment, the queued comment, the comment that attaches a run's images, a note, or the result of a scheduled check.
 func (m *Marker) Transient() bool {
-	return m.State == Running || m.State == Progress || m.State == Queued || m.State == Attachment || m.State == Note || m.State == Checked
+	return m.State == Running || m.State == Progress || m.State == Queued || m.State == Attachment || m.State == Note || m.State == Checked || m.State == Gate
 }
 
 // IsReview reports whether m marks the note of a review run.
