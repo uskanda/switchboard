@@ -20,11 +20,13 @@ const messages = defineMessages({
       config: "設定（inbox.merge_gate.enabled）で止めてあります。",
       shared_inbox: "グループと共有する受信箱では、関門はマージしません。",
       manual: "関門は止まっています。",
-      state: "状態のファイルを読めないため、止まっています。",
+      state: "関門の状態を読み書きできないため、止まっています。",
     } as Record<string, string>,
     stopped: "関門は止まっています。",
     resume: (command: ReactNode) => <>再開は、受信箱のサービスの端末で {command} を実行します。この画面からは再開できません。</>,
-    repair: (command: ReactNode) => <>受信箱のサービスの端末で {command} を実行し、示されたファイルを直してください。</>,
+    repair: (command: ReactNode) => (
+      <>理由は、受信箱のサービスのログに出ています。状態のファイルの場所は、受信箱のサービスの端末の {command} が示します。</>
+    ),
     stop: "関門を止める",
     ask: "関門を止めますか？",
     explained: (command: ReactNode) => (
@@ -49,11 +51,11 @@ const messages = defineMessages({
       config: "It is turned off in the config (inbox.merge_gate.enabled).",
       shared_inbox: "The gate does not merge in an inbox shared with groups.",
       manual: "The gate is stopped.",
-      state: "It is stopped because its state file cannot be read.",
+      state: "It is stopped because the inbox service cannot read or write what it keeps of the gate.",
     },
     stopped: "The gate is stopped.",
     resume: (command) => <>To resume it, run {command} on the host of the inbox service. This page cannot resume it.</>,
-    repair: (command) => <>Run {command} on the host of the inbox service and repair the file it names.</>,
+    repair: (command) => <>The inbox service's log says why. {command} on its host names the state file.</>,
     stop: "Stop the gate",
     ask: "Stop the gate?",
     explained: (command) => (

@@ -74,7 +74,7 @@ const (
 	GateStoppedConfig = "config"       // inbox.merge_gate.enabled is false
 	GateStoppedShared = "shared_inbox" // the inbox is shared with groups (inbox.auth names groups)
 	GateStoppedManual = "manual"       // someone stopped it (POST /v1/gate/stop, or switchboard inbox gate stop)
-	GateStoppedState  = "state"        // the service cannot read what it keeps of the gate in its state directory
+	GateStoppedState  = "state"        // the service cannot read, or could not write, what it keeps of the gate in its state directory
 )
 
 // GateResult is a change request the merge gate merged: the issue, the change request (Number), the commit merged,

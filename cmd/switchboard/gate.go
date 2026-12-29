@@ -69,6 +69,7 @@ func gateStatus(w io.Writer, cfg *config.Config, d state.Dir) error {
 	if covered == 0 {
 		fmt.Fprintln(w, "  none: no project sets merge to always or auto")
 	}
+	// The state holds the merges of the last seven days (gatestate.Keep).
 	day := 0
 	for _, m := range st.Merges {
 		if time.Since(m.At) < 24*time.Hour {

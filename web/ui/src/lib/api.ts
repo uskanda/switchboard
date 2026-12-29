@@ -50,8 +50,8 @@ export type Gate = { level: string; verdict: "merge" | "hold" | (string & {}); r
 
 /**
  * GateState is the state of the merge gate as a whole: whether it runs, and why not: "config", "shared_inbox",
- * "manual" (someone stopped it, on this page or on the host) or "state" (the service cannot read what it keeps of the
- * gate).
+ * "manual" (someone stopped it, on this page or on the host) or "state" (the service cannot read or write what it
+ * keeps of the gate).
  */
 export type GateState = { running: boolean; stopped?: string };
 

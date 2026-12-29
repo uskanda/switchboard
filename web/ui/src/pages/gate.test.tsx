@@ -209,7 +209,7 @@ describe("the merge gate on the settings page", () => {
   it.each([
     ["config", "設定（inbox.merge_gate.enabled）で止めてあります。"],
     ["shared_inbox", "グループと共有する受信箱では、関門はマージしません。"],
-    ["state", "状態のファイルを読めないため、止まっています。"],
+    ["state", "関門の状態を読み書きできないため、止まっています。"],
   ])("says why the gate is off for %s", async (stopped, text) => {
     listing({ running: false, stopped });
     at("/settings");

@@ -219,7 +219,7 @@
         <li><h3>A host runs it</h3><p>The agent on the project's host runs <code>claude -p</code> in a worktree of its own for the issue.</p></li>
         <li><h3>It stops on a question</h3><p>The agent posts the question as an issue comment. It labels the issue <code>agent:waiting</code>, and you get a notification.</p></li>
         <li><h3>Reply from the inbox</h3><p>Reply from the CLI, a browser, or the app. The run resumes on the same issue.</p></li>
-        <li><h3>It becomes a PR</h3><p>The agent pushes a branch that passed the checks and opens a draft pull or merge request. You can merge it from the inbox.</p></li>
+        <li><h3>It becomes a PR</h3><p>The agent pushes a branch that passed the checks and opens a draft pull or merge request. You can merge it from the inbox. In the projects you entrust to it, the inbox service's merge gate merges what meets every condition.</p></li>
       </ol>
     </div>
   </section>
@@ -244,6 +244,7 @@
       <ul class="plain">
         <li>Text read from issues is data. Only comments by <code>trusted_authors</code> count as instructions.</li>
         <li><code>claude</code> gets no forge credentials. The agent pushes, opens pull or merge requests, and posts comments.</li>
+        <li>The run that writes the code never merges. A person merges, or the inbox service's merge gate does, only in the projects whose configuration says so.</li>
         <li>A run's shell commands run in a sandbox. They can write only to the worktree and cannot reach the network.</li>
         <li>Hosts open no listening ports. The one exception is the web inbox, and only on LAN addresses.</li>
         <li>The relay passes on only issue IDs and event types. It holds no issue text and no tokens.</li>

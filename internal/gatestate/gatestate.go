@@ -95,15 +95,23 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-// Read returns the state as the file holds it now; the empty state when there is no file. A file that cannot be
-// read as a state is an error: whoever asks must not take it for a gate that runs.
+// Read returns the state as the file holds it now, without the merges older than Keep; the empty state when there
+// is no file. A file that cannot be read as a state is an error: whoever asks must not take it for a gate that runs.
 func (s *Store) Read() (State, error) {
 	var st State
 	err := s.dir.ReadJSON(File, &st)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return State{}, fmt.Errorf("%s: %w", File, err)
 	}
+	s.forget(&st)
 	return st, nil
+}
+
+// forget drops the merges older than Keep from st. A merge is no longer counted, waited on or shown from then on,
+// whether or not a change has rewritten the file since.
+func (s *Store) forget(st *State) {
+	cut := s.now().Add(-Keep)
+	st.Merges = slices.DeleteFunc(st.Merges, func(m Merge) bool { return m.At.Before(cut) })
 }
 
 // update changes the state under the lock: it reads the file, lets change alter the state, drops the merges older
@@ -120,8 +128,7 @@ func (s *Store) update(lenient bool, change func(*State)) error {
 		return err
 	}
 	change(&st)
-	cut := s.now().Add(-Keep)
-	st.Merges = slices.DeleteFunc(st.Merges, func(m Merge) bool { return m.At.Before(cut) })
+	s.forget(&st)
 	return s.dir.WriteJSON(File, st)
 }
 

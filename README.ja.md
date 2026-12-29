@@ -18,7 +18,7 @@ GitHubとGitLabのissueを起点に、Claude Codeの自動の実行を複数の�
 2. そのプロジェクトを担当する端末のエージェントが、issueごとのworktreeで `claude -p` を動かす
 3. 実行が質問を残したら、issueに質問のコメントが付き、`agent:waiting` になる。待ちはTelegramとAndroidのアプリに通知される
 4. 受信箱（`switchboard inbox`、Web表示、アプリ）から返答すると、エージェントが同じissueで実行を再開する
-5. 完了すると、検証のコマンドを通したブランチをpushし、draftのPR/MRを作って `agent:done` にする。受信箱からマージできる
+5. 完了すると、検証のコマンドを通したブランチをpushし、draftのPR/MRを作って `agent:done` にする。受信箱からマージできる。`merge` を `always` か `auto` にしたプロジェクトでは、条件が全部そろうと、受信箱のサービスの関門がマージする（[ガイド](docs/GUIDE.ja.md#マージの関門)）
 
 CIが失敗したとき、pushが拒否されたとき、baseと衝突したときは、エージェントが直す実行を自動で始める。
 
