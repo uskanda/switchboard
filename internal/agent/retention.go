@@ -65,6 +65,9 @@ func (a *Agent) keptRuns() map[string]bool {
 	for _, c := range a.checks {
 		keep[c.run] = true
 	}
+	for _, rv := range a.reviews {
+		keep[rv.run] = true
+	}
 	for _, w := range a.writebacks {
 		keep[w.o.Run] = true
 	}

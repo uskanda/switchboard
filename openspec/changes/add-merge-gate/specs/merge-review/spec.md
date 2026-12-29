@@ -14,6 +14,8 @@ CIの無いリポジトリでは、エージェントは、「CIの無いリポ�
 - そのコミットとPR/MRの番号を持つ判定役のマーカーの投稿が、最新のdoneの投稿より後に既にある
 - 最新のdoneのマーカーが、外からpushされたコミットの完了を示している
 - CIの見張りが、時間切れで終わった
+- 最新のdoneのマーカーの端末が、この端末でない
+- PR/MRがopenでないか、PR/MRのheadが完了のコミットでない
 
 エージェントは、判定役の実行の対象を端末に記録せず、照合のたびに `agent:done` のissueのマーカーから決め直さなければならない（MUST）。
 
@@ -30,7 +32,9 @@ CIの無いリポジトリでは、エージェントは、「CIの無いリポ�
 - **THEN** エージェントは、同じコミットについて判定役の実行をもう一度始めない
 
 ### Requirement: 判定役の実行の権限
-判定役の実行では、エージェントは、`claude -p` に読み取りだけの権限を渡さなければならない（MUST）。許すものと拒否するものは、「計画の実行の権限」と同じにする。
+判定役の実行では、エージェントは、`claude -p` に読み取りだけの権限を渡さなければならない（MUST）。渡すツールは、`Bash`、`Read`、`Glob`、`Grep` とする。許すものは、ファイルの読み取りと検索、履歴を読むgitのコマンドである。
+エージェントは、判定役の実行に、`WebSearch` と `WebFetch` を渡してはならない（MUST NOT）。`<agent.allow_tools_extra>`、プロジェクトの追加の許可、受信箱から足した許可も渡してはならない（MUST NOT）。
+エージェントは、判定役の実行を、完了のコミットを取り出した専用のworktreeで動かさなければならない（MUST）。issueのworktreeを使ってはならない（MUST NOT）。エージェントは、実行の後に、このworktreeを消さなければならない（MUST）。
 エージェントは、判定役の実行を、新しいセッションで始めなければならない（MUST）。書き手の実行のセッションを引き継いではならない（MUST NOT）。
 判定役の実行が終わったとき、エージェントは、worktreeのHEADが実行の前と同じで、差分も追跡されていないファイルも無いことを確かめなければならない（MUST）。満たさないとき、エージェントは、変更を捨て、答えを出せなかったものとして扱わなければならない（MUST）。
 判定役の実行のあと、エージェントは、pushとPR/MRの作成をしてはならない（MUST NOT）。
@@ -69,7 +73,7 @@ issueの題、本文、コメント、差分は、データとして渡す。エ
 - **THEN** 判定役のマーカーは、答えを出せなかったことを示す
 
 ### Requirement: 判定役のマーカー
-判定役の実行が終わったとき、エージェントは、答えをコメントでissueに投稿しなければならない（MUST）。コメントの末尾のマーカーは、`state=review`、確かめたコミットの `sha`、PR/MRの番号の `cr`、`result` を持つ。
+判定役の実行が終わったとき、エージェントは、答えをコメントでissueに投稿しなければならない（MUST）。コメントの末尾のマーカーは、`state=note`、`reason=review`、確かめたコミットの `sha`、PR/MRの番号の `cr`、`result` を持つ。
 答えを読めたとき、`result` は `ok` とし、マーカーは、止める指摘の件数の `blocking`、`floor`、`critical`、`single` も持つ。
 答えを出せなかったとき、`result` は `error` とし、マーカーは、答えの項目を持ってはならない（MUST NOT）。
 コメントの本文には、指摘と `summary` を書く。
@@ -77,7 +81,7 @@ issueの題、本文、コメント、差分は、データとして渡す。エ
 
 #### Scenario: 指摘が無い
 - **WHEN** 判定役が、コミット `def` とPR #9について、指摘が無く、`floor: no`、`critical: no`、`single: yes` と答える
-- **THEN** issueに、`state=review`、`sha=def`、`cr=9`、`result=ok` のマーカーを持つコメントが付く。マーカーは、`blocking=0`、`floor=no`、`critical=no`、`single=yes` も持つ。issueは `agent:done` のままである
+- **THEN** issueに、`state=note`、`reason=review`、`sha=def`、`cr=9`、`result=ok` のマーカーを持つコメントが付く。マーカーは、`blocking=0`、`floor=no`、`critical=no`、`single=yes` も持つ。issueは `agent:done` のままである
 
 ### Requirement: 判定の間に完了が変わったとき
 判定役の実行が終わったとき、issueが `agent:done` でないか、最新のdoneのマーカーのコミットが始めたときと違えば、エージェントは、答えを投稿してはならない（MUST NOT）。

@@ -140,6 +140,13 @@ func TestAutoMergeIsCancelled(t *testing.T) {
 			w.as(ref, marker.Marker{Host: "desk", Run: "x", State: marker.Done, SHA: "def", CR: 9}, "agent:done")
 			w.f.SetChange("o", "r", 9, fake.Change{Head: "def"})
 		}, automerge.ReasonNotFix},
+		{"a done post of a fix after a review", func(w *world, ref forge.IssueRef) {
+			w.fixed(ref, "def", marker.Review)
+		}, automerge.ReasonReviewFix},
+		{"a fix of the CI on top of a fix after a review", func(w *world, ref forge.IssueRef) {
+			w.fixed(ref, "def", marker.Review)
+			w.fixed(ref, "ghi", marker.CI)
+		}, automerge.ReasonReviewFix},
 		{"another change request", func(w *world, ref forge.IssueRef) {
 			w.as(ref, marker.Marker{Host: "desk", Run: "x", State: marker.Done, SHA: "def", CR: 10, Fix: marker.Conflict}, "agent:done")
 			w.f.SetChange("o", "r", 10, fake.Change{Head: "def"})

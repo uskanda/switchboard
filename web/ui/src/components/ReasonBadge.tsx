@@ -18,6 +18,7 @@ const reasonNames = defineMessages<Record<string, string>>({
     push: "pushの失敗",
     ci: "CIの失敗",
     conflict: "衝突",
+    review: "判定役の指摘",
   },
   en: {
     verify: "checks",
@@ -26,6 +27,7 @@ const reasonNames = defineMessages<Record<string, string>>({
     permission: "denied",
     push: "failed",
     ci: "failed",
+    review: "findings",
   },
 });
 

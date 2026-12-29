@@ -95,6 +95,11 @@ func (b *Inbox) AutoMergeStep(ctx context.Context, m forge.Merges, r automerge.R
 		return cancelled(automerge.ReasonWaiting), nil
 	case instructedAfter(comments, r.After, agentID, trusted):
 		return cancelled(automerge.ReasonInstruction), nil
+	case reviewFixedAfter(comments, r.After, agentID):
+		// A fix of what a review found changes what the person saw when they pressed merge: it is theirs to look at
+		// again. The fixes ADR-048 lets through repair a failure; this one changes the work itself (ADR-090). A later
+		// fix of the CI or of a conflict on top of it does not hide it.
+		return cancelled(automerge.ReasonReviewFix), nil
 	case st != n.Done:
 		return AutoMergeStep{}, nil // a fix run goes on, or the issue is between labels
 	}
@@ -158,6 +163,20 @@ func instructedAfter(comments []forge.Comment, after, agentID int64, trusted map
 			}
 		}
 		if trusted[c.Author.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewFixedAfter reports whether, after the comment after, the agent posted the done of a fix run of what a review
+// found (fix=review).
+func reviewFixedAfter(comments []forge.Comment, after, agentID int64) bool {
+	for _, c := range comments {
+		if c.ID <= after || c.Author.ID != agentID {
+			continue
+		}
+		if m, ok := marker.Parse(c.Body); ok && m.State == marker.Done && m.Fix == marker.Review {
 			return true
 		}
 	}

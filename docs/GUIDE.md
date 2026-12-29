@@ -347,7 +347,7 @@ agent:
 
 ### Model and effort of runs
 
-`agent.model` and `agent.effort` choose the model and effort of runs. `agent.plan` overrides them for plan runs, and `agent.fix` for fix runs (CI and push failures, conflicts with the base). When a value is empty, Claude Code's default applies. The model and effort in the user's global settings are not used. Valid efforts are `low`, `medium`, `high`, `xhigh`, and `max`; any other value is a config error. Both take effect on restart.
+`agent.model` and `agent.effort` choose the model and effort of runs. `agent.plan` overrides them for plan runs, `agent.fix` for fix runs (CI and push failures, conflicts with the base, findings of a review), and `agent.review` for review runs. When a value is empty, Claude Code's default applies. The model and effort in the user's global settings are not used. Valid efforts are `low`, `medium`, `high`, `xhigh`, and `max`; any other value is a config error. Both take effect on restart.
 
 ```yaml
 agent:
@@ -590,7 +590,7 @@ The web inbox (`switchboard-web`) shows the list of waiting and running issues a
 - The queued section sits below the running section and shows the limit the issue hit and how long it has been queued. An issue that went from waiting for a reply to queued still takes replies
 - The "Done (waiting for close)" section sits below the queued section and shows the host, the time since done, and a link to the PR/MR. The header shows the count of done issues only when there is at least one. You can reply to a done issue too, and a reply resumes the work on the same PR/MR. An issue leaves the section once you close it
 - Done rows and the issue page have a "Merge" button. The confirmation dialog shows whether the PR/MR has conflicts, and the CI results: the counts of passed, failed, and running checks, with links to the failing and running ones. Both are information only and do not block the merge (ADR-050). Press "Merge" in the dialog, and the inbox token takes the PR/MR out of draft and merges it. The merge covers only the commit the agent reported as done; if commits were added to the PR/MR after that, the merge is refused. When the forge refuses the merge because of the CI results, a toast shows its reason. `Closes #N` in the PR/MR body closes the issue, which then leaves the list. When the base is not the default branch, the issue does not close, so close it by hand (ADR-043)
-- If the merge is refused because the PR/MR conflicts with the base, the inbox service merges it automatically after the agent fixes the conflict. While it waits, the row and the issue page show an "Auto-merge pending" tag, and "Cancel auto-merge" on the issue page stops it. The automatic merge covers only the commits that the agent's fix runs (for conflicts, CI failures, and rejected pushes) pushed after you pressed the button. If someone comments or pushes to the PR/MR in the meantime, the automatic merge is called off. A toast shows the result the next time you open the page (ADR-048)
+- If the merge is refused because the PR/MR conflicts with the base, the inbox service merges it automatically after the agent fixes the conflict. While it waits, the row and the issue page show an "Auto-merge pending" tag, and "Cancel auto-merge" on the issue page stops it. The automatic merge covers only the commits that the agent's fix runs (for conflicts, CI failures, and rejected pushes) pushed after you pressed the button. If someone comments or pushes to the PR/MR in the meantime, the automatic merge is called off. It is also called off when a fix run changes the commits because a review found problems: look at the changes, then merge. A toast shows the result the next time you open the page (ADR-048)
 - A wait on a failed run (reason `error`) has a "Run again" button. Pressed while the reply field is empty, it posts a fixed reply asking to run again, and the agent does the same work over
 - A wait that reached the limits of conflict fixes and of requeues (reason `conflict`) also has "Run again". Pressing it posts a fixed reply asking to resolve the conflict, and the agent resets its count of conflict fixes and fixes the conflict again
 - The list and the selected issue update on their own while the page is open. A reply you are writing survives the updates
@@ -888,6 +888,49 @@ When a push fails, git's output decides what happens next. A transient failure, 
 ```yaml
 agent:
   max_fix_attempts: 2   # 0 turns automatic fixes off
+```
+
+### The review run after the CI
+
+A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. The part that merges is not in this version yet. For now, `always` and `auto` start the review run described here, and a person still merges.
+
+```yaml
+projects:
+  - ref: gh:you/app
+    merge: auto        # always, auto, or never (the default)
+```
+
+In a project with `always` or `auto`, the agent starts one review run for each done commit of its own, once the CI of that commit has ended without a failure. In a repository without CI, the run starts when the agent stops waiting for one, 10 minutes after the push. The review run is a run of its own: a new session that is not shown what the run that made the change wrote about it. It gets the issue, the comments of trusted people, the base branch, and the commit. With `auto`, it also gets the `notes` of `.claude/merge-rules.json` on the base branch, never those of the PR's branch.
+
+The review run only reads. Its tools are `Bash`, `Read`, `Glob`, and `Grep`, and it may read files and the git history. It gets no web access, and none of the permissions you added with `allow_tools_extra` or from the web inbox (ADR-090). It reads the commit in a worktree of its own (`review-<issue number>`), which the agent makes for each review and removes afterwards. Files that an earlier run left uncommitted in the issue's worktree are not there. If the review run writes anything in its worktree, the agent drops its answer.
+
+The run answers four things: the findings that stop a merge, whether the change touches sign-in, permissions, billing, visibility, the secrets of the CI, or data that cannot be restored, whether it touches a part of the project that does much harm when it breaks, and whether it serves the one purpose of the issue. The agent posts the answer as a comment on the issue. The issue stays `agent:done`, and you can merge at any time. A reply from a trusted person during the review stops it, and its answer is dropped.
+
+When the review finds something that stops a merge, the agent puts the issue back to `agent:running`, comments "The review found something that stops a merge, so the agent fixes it (1/2)", and starts a fix run. The fix run gets the review's comment as untrusted data. These fixes count toward `agent.max_fix_attempts` together with the CI fixes. After the fix is pushed and its CI passes, the new commit is reviewed again. A fix run that finds the findings wrong and changes nothing still ends done and still counts; the same commit is then reviewed again. If the review still finds something after the last fix, the issue waits with the reason `review`, and the comment repeats the findings. A reply from a trusted person starts the count over.
+
+In these cases, the agent posts a comment saying that the review gave no answer, and does not review the commit again:
+
+- The run timed out, ran out of turns, or ended without an answer in the expected shape
+- The run changed its worktree
+- The Claude Code configuration of the commit differs from the base branch
+- The rules file on the base branch has an unknown key or another shape
+
+No review run starts in these cases:
+
+- The commit was pushed from outside switchboard
+- The PR/MR was merged or closed, or its head is no longer the done commit
+- Another host made the change
+- The CI did not finish within 6 hours of the push
+- The done was already more than 6 hours old when the agent began to watch it, for example after a long stop
+- `merge` was set after the CI of the commit had ended, and the agent has not restarted since
+
+A review run takes one slot of `agent.max_parallel` and of the project's `max_parallel`. When none is free, it waits without a queued comment. When it hits a usage limit, nothing is posted, and the commit is reviewed after the pause. `agent status` does not list review runs; the audit log has `review.started` and `review.ended`, and the run's directory holds its prompt and output.
+
+`agent.review` chooses the model and effort of review runs. An empty value falls back to `agent.model` and `agent.effort`.
+
+```yaml
+agent:
+  review: { model: opus, effort: high }
 ```
 
 ### Usage limits and quotas
