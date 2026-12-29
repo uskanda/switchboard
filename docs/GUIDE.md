@@ -1037,7 +1037,7 @@ Once every condition is met, the gate merges the PR/MR at the commit of the done
 
 The gate holds its merges back in three ways.
 
-- It merges one change at a time in one project. After a merge, it waits for all the CI of the commit that landed on the base branch before the next merge in that project (reason `base_pending`). When no CI appears at all, it goes on after 10 minutes. In a repository that merges by fast-forward, it waits 10 minutes after each merge. When the CI of the base branch ends in a failure, the next change goes to a person with the reason `base_red`
+- It merges one change at a time in one project. After a merge, it waits for all the CI of the commit that landed on the base branch before the next merge in that project (reason `base_pending`). When no CI appears at all, it goes on after 10 minutes. In a repository that merges by fast-forward, it waits 10 minutes after each merge. When the CI of the base branch ends in a failure, the next change goes to a person with the reason `base_red`, and the level of the project is lowered by one step ("When a level is lowered")
 - It merges at most `inbox.merge_gate.max_per_day` change requests (10 by default) in one project within 24 hours (reason `daily_limit`). Merges a person pressed are not counted
 - When the forge refuses the merge, it shows the reason `refused` with the forge's answer. It tries again after 10 minutes, or when the issue changes
 
@@ -1078,7 +1078,7 @@ $ switchboard inbox gate resume
 the merge gate runs again: a running inbox service judges and merges from its next listing
 ```
 
-The gate also stops when `inbox/gate.json` cannot be read. `switchboard inbox gate status` names the file. Once the file is put right, the gate runs again. The gate stops too when it could not write the record of a merge to that file; the log of the inbox service says why. Fix the cause, then restart the inbox service.
+The gate also stops when `inbox/gate.json` cannot be read. `switchboard inbox gate status` names the file. Once the file is put right, the gate runs again. The gate stops too when it could not write the record of a merge, or a lowered level, to that file; the log of the inbox service says why. Fix the cause, then restart the inbox service.
 
 The configuration can stop the gate as well. With `inbox.merge_gate.enabled` set to `false`, the gate neither judges, records, nor merges. This setting and `max_per_day` take effect when the inbox service restarts. The gate does not run either in an inbox shared with groups (`inbox.auth` names groups).
 
@@ -1087,11 +1087,46 @@ inbox:
   merge_gate: { enabled: false }
 ```
 
+#### When a level is lowered
+
+The gate lowers the level of a project by one step when a merge it made there went wrong: `always` becomes `auto`, and `auto` becomes `never`. Two things lower it.
+
+- The CI failed on the commit a merge of the gate put on the base branch. A failure and a timeout count; a cancelled check does not
+- A commit that reverts a merge of the gate reached the base branch within 7 days of the merge. The gate counts a commit whose message has `This reverts commit <hash>`, which is what `git revert` writes
+
+A merge is counted once for each of the two. A scheduled check that fails lowers nothing.
+
+The gate goes by the stricter of the configured `merge` and the lowered level. Changing `merge` in the config does not take a lowered level away. In a project lowered to `never` the gate judges and merges nothing. You can still merge by hand.
+
+A lowered level shows in these places.
+
+- The settings page of the web inbox: the merge gate's section lists the project, its configured level, its level now, and the cause
+- A push notification, one for each time a level is lowered, when `inbox.notify.fcm` is set. Pressing it opens the settings page
+- The project's line in `switchboard inbox gate status`
+- `gate.demoted` in the audit log
+
+Once you have found and fixed the cause, put the level back on the host of the inbox service. The command does not read the config file: it writes only `inbox/gate.json` in the state directory. A running inbox service goes by the configured level from its next listing. The web inbox and the API have no way to put a level back.
+
+```console
+$ switchboard inbox gate status
+gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
+  as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
+projects:
+  gh:you/site  always  lowered to auto since 2026-12-30 09:31 (the CI of the base branch failed after #41): switchboard inbox gate restore gh:you/site puts it back
+...
+$ switchboard inbox gate restore gh:you/site
+gh:you/site goes by its configured merge again (the gate had lowered it from always to auto): a running inbox service takes it up at its next listing
+```
+
+The merge that lowered the level does not lower it again after that. For a project that is not lowered, the command changes nothing and names the projects that are. The audit log keeps the restore as `gate.restored`.
+
+The gate reads a base branch every 10 minutes, so a revert can take about 10 minutes to lower the level. While the gate is stopped it reads neither the CI nor the base branch; once resumed it reads them, and counts a revert made within 7 days of the merge. Whether the commit a forge's own revert button makes is counted has not been checked against a real forge (V78 in `docs/ROADMAP.md`).
+
 #### Reading the record
 
 Each time its verdict changes, the gate adds one line to `inbox/gate-observe.jsonl` in the state directory: the time, the issue, the number of the PR/MR, the commit, the level, the verdict, and the reason. The line holds no text of the issue or the PR/MR. The audit log gets the same as `gate.hold`. The line of a merge the gate made carries `merged`.
 
-`switchboard inbox gate status` shows whether the gate runs, the projects it covers, the PRs/MRs it merged within the last 7 days, and how many verdicts it recorded. It reads the configuration and the state directory only.
+`switchboard inbox gate status` shows whether the gate runs, the projects it covers and the levels it lowered, the PRs/MRs it merged within the last 7 days, and how many verdicts it recorded. It reads the configuration and the state directory only.
 
 ```console
 $ switchboard inbox gate status

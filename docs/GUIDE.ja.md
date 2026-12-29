@@ -1033,7 +1033,7 @@ Web表示の1件の画面は、プロジェクトの段階と、関門がマー�
 
 関門は、マージを次のように抑える。
 
-- 1つのプロジェクトで、1回に1件だけマージする。マージの後は、統合先に入ったコミットのCIが全部終わるまで、そのプロジェクトの次のマージを待つ（理由 `base_pending`）。CIが1つも現れないときは、10分で次に進む。fast-forwardでマージするリポジトリでは、マージのたびに10分待つ。統合先のCIが失敗で終わると、次の変更は理由 `base_red` で人に回る
+- 1つのプロジェクトで、1回に1件だけマージする。マージの後は、統合先に入ったコミットのCIが全部終わるまで、そのプロジェクトの次のマージを待つ（理由 `base_pending`）。CIが1つも現れないときは、10分で次に進む。fast-forwardでマージするリポジトリでは、マージのたびに10分待つ。統合先のCIが失敗で終わると、次の変更は理由 `base_red` で人に回り、プロジェクトの段階が1つ下がる（「段階が下がったとき」）
 - 1つのプロジェクトで、直近の24時間にマージする件数は、`inbox.merge_gate.max_per_day`（既定は10）までである（理由 `daily_limit`）。人が押したマージは数えない
 - フォージがマージを断ったときは、理由 `refused` と、フォージの答えを出す。もう一度試すのは、10分後か、issueが変わったときである
 
@@ -1074,7 +1074,7 @@ $ switchboard inbox gate resume
 the merge gate runs again: a running inbox service judges and merges from its next listing
 ```
 
-`inbox/gate.json` を読めないときも、関門は止まる。`switchboard inbox gate status` が、ファイルの場所を示す。ファイルを直すと、関門は動き出す。関門のマージの記録をこのファイルに書けなかったときも、関門は止まる。理由は、受信箱のサービスのログに出る。原因を直してから、受信箱のサービスを再起動する。
+`inbox/gate.json` を読めないときも、関門は止まる。`switchboard inbox gate status` が、ファイルの場所を示す。ファイルを直すと、関門は動き出す。関門のマージの記録か、下げた段階を、このファイルに書けなかったときも、関門は止まる。理由は、受信箱のサービスのログに出る。原因を直してから、受信箱のサービスを再起動する。
 
 設定で止めることもできる。`inbox.merge_gate.enabled` を `false` にすると、関門は、判定、記録、マージをやめる。この設定と `max_per_day` は、受信箱のサービスを再起動したときに効く。`inbox.auth` にグループを書いた共有の受信箱でも、関門は動かない。
 
@@ -1083,11 +1083,46 @@ inbox:
   merge_gate: { enabled: false }
 ```
 
+#### 段階が下がったとき
+
+関門は、自分のマージがうまくいかなかったプロジェクトの段階を、1つ下げる。`always` は `auto` に、`auto` は `never` に下がる。きっかけは、次の2つである。
+
+- 関門のマージが統合先へ置いたコミットで、CIが失敗した。失敗と時間切れを数え、取り消されたCIは数えない
+- 関門のマージを取り消すコミットが、マージから7日以内に統合先のブランチへ入った。数えるのは、メッセージに `This reverts commit <ハッシュ>` を持つコミットである。`git revert` は、この形で書く
+
+1つのマージは、きっかけごとに1回だけ数える。定期検査の失敗では、段階は下がらない。
+
+関門が使う段階は、設定の `merge` と下げた段階のうち、厳しいほうである。設定の `merge` を書き換えても、下げた段階は残る。`never` に下がったプロジェクトでは、関門は、判定とマージのどちらもしない。人が押すマージは、今までどおりである。
+
+段階が下がったことは、次の所で分かる。
+
+- 受信箱のWeb表示の設定の画面。関門の節に、プロジェクト、設定の段階、今の段階、きっかけが出る
+- プッシュ通知。`inbox.notify.fcm` を設定していれば、1回の引き下げにつき1通届く。押すと、設定の画面が開く
+- `switchboard inbox gate status` のプロジェクトの行
+- 監査ログの `gate.demoted`
+
+原因を調べて直したら、受信箱のサービスの端末で、段階を戻す。コマンドは、設定ファイルを読まず、状態ディレクトリの `inbox/gate.json` だけを書く。動いている受信箱のサービスは、次の一覧の処理から、設定の段階を使う。Web表示とAPIには、戻す操作が無い。
+
+```console
+$ switchboard inbox gate status
+gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
+  as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
+projects:
+  gh:you/site  always  lowered to auto since 2026-12-30 09:31 (the CI of the base branch failed after #41): switchboard inbox gate restore gh:you/site puts it back
+...
+$ switchboard inbox gate restore gh:you/site
+gh:you/site goes by its configured merge again (the gate had lowered it from always to auto): a running inbox service takes it up at its next listing
+```
+
+戻した後に、段階を下げたマージで、もう一度下がることは無い。下がっていないプロジェクトを指すと、コマンドは何も変えず、下がっているプロジェクトの名前を示す。戻したことは、監査ログに `gate.restored` として残る。
+
+関門は、統合先のブランチを10分ごとに読む。そのため、取り消しから引き下げまでに、10分ほどかかることがある。関門を止めている間は、CIも統合先のブランチも読まない。再開した後に読み、マージから7日以内の取り消しを数える。フォージの画面の取り消しのボタンが作るコミットを数えるかは、実物では確かめていない（`docs/ROADMAP.md` のV78）。
+
 #### 記録を見る
 
 関門は、判定が変わるたびに、状態ディレクトリの `inbox/gate-observe.jsonl` に1行を足す。1行は、時刻、issue、PR/MRの番号、コミット、段階、判定、理由を持つ。issueとPR/MRの文は持たない。同じことを、監査ログにも `gate.hold` として残す。関門がマージしたときの行は、`merged` を持つ。
 
-`switchboard inbox gate status` は、関門が動いているか、関門の対象のプロジェクト、関門が直近の7日にマージしたPR/MR、記録の件数を示す。設定と状態ディレクトリだけを読む。
+`switchboard inbox gate status` は、関門が動いているか、関門の対象のプロジェクトと下がった段階、関門が直近の7日にマージしたPR/MR、記録の件数を示す。設定と状態ディレクトリだけを読む。
 
 ```console
 $ switchboard inbox gate status
