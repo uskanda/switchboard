@@ -173,3 +173,53 @@ func TestWatcherLogsAnErrorThatStaysOnce(t *testing.T) {
 		t.Fatalf("after the file came back: %d lines, applied %d:\n%s", n, applied, log.String())
 	}
 }
+
+func TestWatcherLogsAFileItApplies(t *testing.T) {
+	w, p := newWatcher(t, valid)
+	var log strings.Builder
+	applied := 0
+	w.step(&log, func(*Change) { applied++ })
+	if log.Len() != 0 || applied != 0 {
+		t.Fatalf("a round without a change: applied %d, logged:\n%s", applied, log.String())
+	}
+	save(t, p, valid+"  - ref: gh:alice/notes\n    path: ~/repos/notes\n    host: ubuntu-a\n", time.Now().Add(time.Minute))
+	w.step(&log, func(*Change) { applied++ })
+	w.step(&log, func(*Change) { applied++ })
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "read again; projects") || applied != 1 {
+		t.Fatalf("after an edit: %d lines, applied %d:\n%s", n, applied, log.String())
+	}
+}
+
+func TestWatcherDoesNotCallAnInvalidFileReadable(t *testing.T) {
+	w, p := newWatcher(t, valid)
+	var log strings.Builder
+	applied := 0
+	save(t, p, strings.Replace(valid, "    path: ~/repos/sandbox\n", "", 1), time.Now().Add(time.Minute))
+	for range 3 {
+		w.step(&log, func(*Change) { applied++ })
+	}
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "projects[0].path") || applied != 0 {
+		t.Fatalf("three rounds with an invalid file: %d lines, applied %d:\n%s", n, applied, log.String())
+	}
+	// Away for a round and back as it was: the log ends with what is wrong now.
+	hidden := p + ".away"
+	if err := os.Rename(p, hidden); err != nil {
+		t.Fatal(err)
+	}
+	w.step(&log, func(*Change) { applied++ })
+	if err := os.Rename(hidden, p); err != nil {
+		t.Fatal(err)
+	}
+	w.step(&log, func(*Change) { applied++ })
+	w.step(&log, func(*Change) { applied++ })
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[2], "projects[0].path") || applied != 0 {
+		t.Fatalf("after the invalid file came back: applied %d:\n%s", applied, log.String())
+	}
+	log.Reset()
+	save(t, p, valid, time.Now().Add(2*time.Minute))
+	w.step(&log, func(*Change) { applied++ })
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "read again; projects") || applied != 1 {
+		t.Fatalf("after the file was corrected: %d lines, applied %d:\n%s", n, applied, log.String())
+	}
+}
