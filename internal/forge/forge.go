@@ -92,6 +92,13 @@ type Issues interface {
 	CreateIssue(ctx context.Context, owner, repo, title, body string, labels []string) (*IssueSummary, error)
 }
 
+// Closer closes issues. It is kept apart from Forge: the agent closes only the issue of a scheduled check that passes
+// again (ADR-087), and nothing else does.
+type Closer interface {
+	// CloseIssue closes the issue; closing a closed issue is no error. ErrNotFound when there is no such issue.
+	CloseIssue(ctx context.Context, ref IssueRef) error
+}
+
 // ErrHeadMoved reports that the head of a change request is no longer the commit the caller saw.
 var ErrHeadMoved = errors.New("head moved")
 

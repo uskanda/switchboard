@@ -37,3 +37,24 @@ func TestCreateIssueInAMissingProject(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestCloseIssueSendsTheCloseEvent(t *testing.T) {
+	s, c := newServer(t)
+	s.on("PUT "+proj+"/issues/7", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"iid":7,"state":"closed"}`))
+	})
+	if err := c.CloseIssue(ctx, forge.IssueRef{Forge: forge.GitLab, Owner: "nas/tools", Repo: "sb", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if b := s.body(0); b["state_event"] != "close" {
+		t.Fatalf("sent %v", b)
+	}
+}
+
+func TestCloseIssueThatIsMissing(t *testing.T) {
+	_, c := newServer(t)
+	err := c.CloseIssue(ctx, forge.IssueRef{Forge: forge.GitLab, Owner: "nas/tools", Repo: "sb", Number: 404})
+	if !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}

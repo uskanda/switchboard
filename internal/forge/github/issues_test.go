@@ -44,3 +44,24 @@ func TestCreateIssueInAMissingRepository(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestCloseIssueSendsTheClosedState(t *testing.T) {
+	s, c := newServer(t)
+	s.on("PATCH /repos/o/r/issues/41", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"number":41,"state":"closed"}`))
+	})
+	if err := c.CloseIssue(ctx, forge.IssueRef{Forge: forge.GitHub, Owner: "o", Repo: "r", Number: 41}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.bodies) != 1 || s.bodies[0] != `{"state":"closed","state_reason":"completed"}` {
+		t.Fatalf("sent %q", s.bodies)
+	}
+}
+
+func TestCloseIssueThatIsMissing(t *testing.T) {
+	_, c := newServer(t)
+	err := c.CloseIssue(ctx, forge.IssueRef{Forge: forge.GitHub, Owner: "o", Repo: "r", Number: 404})
+	if !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}

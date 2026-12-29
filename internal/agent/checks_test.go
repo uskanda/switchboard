@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,25 +224,98 @@ func TestAFailedCheckOpensOneIssueAndUpdatesIt(t *testing.T) {
 	if n := len(x.f.CommentsOf(is.Ref)); n != 2 || x.lastPost(is.Ref).Marker.Reason != marker.CheckPassed {
 		t.Fatalf("two passes after a failure posted %d comments in all, want 2", n)
 	}
-	if x.issue().State != "open" {
-		t.Fatal("the agent closed the issue")
+	if x.issue().State != "closed" || !strings.Contains(x.lastPost(is.Ref).Body, "The agent closes this issue.") {
+		t.Fatalf("the issue of a check that passes again is %s:\n%s", x.issue().State, x.lastPost(is.Ref).Body)
+	}
+	if got := x.notes.sent(); len(got) != 3 || !strings.Contains(got[0], "Check failed: scan") || !strings.Contains(got[2], "passes again") {
+		t.Fatalf("notifications = %q", got)
 	}
 	x.script("echo 'cannot connect'; exit 4")
 	x.day()
-	if n := len(x.f.CommentsOf(is.Ref)); n != 3 || x.openIssues() != 1 {
-		t.Fatalf("a failure after a pass: comments=%d issues=%d", n, x.openIssues())
-	}
-	if got := x.notes.sent(); len(got) != 4 || !strings.Contains(got[0], "Check failed: scan") || !strings.Contains(got[2], "passes again") {
-		t.Fatalf("notifications = %q", got)
+	if n := len(x.f.CommentsOf(is.Ref)); n != 2 || x.openIssues() != 1 || x.issue().State != "closed" {
+		t.Fatalf("a failure after a pass: comments=%d open issues=%d, want another issue", n, x.openIssues())
 	}
 	if x.starts() != 0 {
 		t.Fatal("a check started claude")
 	}
+}
 
-	x.f.Close(is.Ref)
+// failThenPass opens the issue of the check with a failure, lets edit change it, and runs the check again, passing.
+func failThenPass(t *testing.T, edit func(x *checkWorld, ref forge.IssueRef)) (*checkWorld, forge.IssueRef) {
+	t.Helper()
+	x := newChecks(t, nil, script)
+	x.script("exit 4")
+	x.begin()
+	ref := x.issue().Ref
+	if edit != nil {
+		edit(x, ref)
+	}
+	x.script("true")
 	x.day()
-	if x.openIssues() != 1 || x.issue().State != "closed" {
-		t.Fatal("a failure after the issue was closed did not open another one")
+	return x, ref
+}
+
+func TestAnIssueWithAStartedRunStaysOpenWhenTheCheckPasses(t *testing.T) {
+	x, ref := failThenPass(t, func(x *checkWorld, ref forge.IssueRef) { x.f.AddLabel(ref, "agent:done", x.master) })
+	if x.issue().State != "open" || !strings.Contains(x.lastPost(ref).Body, "stays open") {
+		t.Fatalf("the issue is %s:\n%s", x.issue().State, x.lastPost(ref).Body)
+	}
+	// The label goes, but what the run left is still the person's to settle.
+	x.f.RemoveLabel(ref, "agent:done")
+	x.day()
+	if x.issue().State != "open" || len(x.f.CommentsOf(ref)) != 1 {
+		t.Fatalf("a later pass: state=%s comments=%d", x.issue().State, len(x.f.CommentsOf(ref)))
+	}
+}
+
+func TestAnIssueOpenedAgainIsNotClosedTwice(t *testing.T) {
+	x, ref := failThenPass(t, nil)
+	if x.issue().State != "closed" {
+		t.Fatal("the issue was not closed")
+	}
+	x.f.Reopen(ref)
+	x.day()
+	if x.issue().State != "open" || len(x.f.CommentsOf(ref)) != 1 {
+		t.Fatalf("after a person opened the issue again: state=%s comments=%d", x.issue().State, len(x.f.CommentsOf(ref)))
+	}
+	x.script("exit 5")
+	x.day()
+	x.script("true")
+	x.day()
+	if x.issue().State != "closed" || len(x.f.CommentsOf(ref)) != 3 {
+		t.Fatalf("after it failed and passed anew: state=%s comments=%d", x.issue().State, len(x.f.CommentsOf(ref)))
+	}
+}
+
+// A close the forge refuses does not hold the check back: it runs at its next time, and that pass closes the issue.
+// An issue whose pass was written by a version that did not close is closed the same way.
+func TestAnIssueLeftOpenIsClosedByTheNextPass(t *testing.T) {
+	x, ref := failThenPass(t, func(x *checkWorld, _ forge.IssueRef) { x.f.FailClose = errors.New("503") })
+	if x.issue().State != "open" || len(x.f.CommentsOf(ref)) != 1 || len(x.notes.sent()) != 2 {
+		t.Fatalf("a close the forge refused: state=%s comments=%d notes=%d", x.issue().State, len(x.f.CommentsOf(ref)), len(x.notes.sent()))
+	}
+	x.poll()
+	x.settle()
+	if x.issue().State != "open" {
+		t.Fatal("the close was tried again before the check ran again")
+	}
+	x.day()
+	if x.issue().State != "closed" || len(x.f.CommentsOf(ref)) != 1 || len(x.notes.sent()) != 2 {
+		t.Fatalf("the next pass: state=%s comments=%d notes=%d", x.issue().State, len(x.f.CommentsOf(ref)), len(x.notes.sent()))
+	}
+}
+
+// A person asks for a run while the pass is written: the comment is posted, but the issue is not closed under them.
+func TestALabelAddedWhileThePassIsWrittenKeepsTheIssueOpen(t *testing.T) {
+	x, ref := failThenPass(t, func(x *checkWorld, ref forge.IssueRef) {
+		x.notes.on = func(text string) {
+			if strings.Contains(text, "passes again") {
+				x.f.AddLabel(ref, "agent:waiting", x.master)
+			}
+		}
+	})
+	if x.issue().State != "open" || len(x.f.CommentsOf(ref)) != 1 {
+		t.Fatalf("state=%s comments=%d, want the issue open", x.issue().State, len(x.f.CommentsOf(ref)))
 	}
 }
 
