@@ -119,7 +119,7 @@
 3. 判定役は、新しいセッションである。完了のコミットを取り出した専用のworktree（`review-<issueの番号>`）で動き、issueのworktreeは使わない。ツールは `Bash`、`Read`、`Glob`、`Grep` で、利用者が足した許可とWebへの出口は渡さない。渡すものは、issueの題と本文、信頼済みの人のコメント、baseのブランチ、コミットである。`auto` では、baseのブランチの `.claude/merge-rules.json` の `notes` も渡す。書き手の完了のコメントは渡さない
 4. エージェントは、このworktreeを実行のたびに作り、実行の後に消す。判定役がそこに何かを書いていたら、答えを捨てる。起動の前には、PR/MRがopenで、headが完了のコミットであることも確かめる
 5. 答えは `--json-schema` の宣言で受ける。エージェントは、値を確かめてから、自分でマーカーを書いたコメントを投稿する。ラベルは変えない。答えが無いか形が違うときは、`result=error` のコメントを投稿し、足りない値を補わない
-6. 止める指摘（`blocking`）が1件以上あれば、エージェントは直す実行を始める（`agent:done` → `agent:running`）。指摘は非信頼のデータとして渡す。doneのマーカーは `fix=review` を持つ。回数は `agent.max_fix_attempts` で数え、上限を超えたら `waiting(reason=review)`
+6. 止める指摘（`blocking`）が1件以上あれば、エージェントは直す実行を始める（`agent:done` → `agent:running`）。指摘は非信頼のデータとして渡す。doneのマーカーは `fix=review` を持つ。回数は `agent.max_fix_attempts` で数え、上限を超えたら `waiting(reason=review)`。直す実行がコミットを変えなかったときも、同じコミットをもう一度は判定せず、`waiting(reason=review)` にする
 7. 判定役の実行は、実行の枠を1つ使い、issueのロックを持つ。判定の間にそのissueの実行が始まろうとすると、エージェントは判定役を止めて答えを捨てる
 
 ## 5. ディレクトリ構成

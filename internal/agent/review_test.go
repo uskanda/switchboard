@@ -720,3 +720,52 @@ func TestARunAfterTheReviewGetsItsFindingsAsData(t *testing.T) {
 		t.Errorf("the fenced note lacks the finding:\n%s", p)
 	}
 }
+
+// The verify command runs in the worktree. When the worktree holds more than the commit, the command did not run on
+// the commit alone, and the done does not say that the commit was verified.
+func TestDoneDoesNotSayVerifiedWhenTheWorktreeHoldsMoreThanTheCommit(t *testing.T) {
+	for name, extra := range map[string]string{
+		"a file that is not committed":            "printf x > helper.txt\n",
+		"a tracked file changed after the commit": "printf more >> flag.txt\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := &ciWorld{h: newH(t, "", func(c *config.Config) { c.Projects[0].VerifyCommand = "true" })}
+			w.agentWith(func(a *Agent) { a.Now = w.now })
+			w.step(1, commit("flag.txt", "dry-run")+extra+done("Added it."))
+			w.f.AddLabel(w.ref, "agent:ready", w.master)
+			w.poll()
+			w.settle()
+			if m := w.lastDone().Marker; m.Verify != "" {
+				t.Fatalf("the done = %+v, want no verify=passed for a commit the command did not run on alone", m)
+			}
+		})
+	}
+}
+
+// A fix run that leaves the commit as it was has fixed nothing the review found: the same commit is not reviewed a
+// second time, and the issue waits for a person with the findings.
+func TestAFixRunThatChangesNothingMakesTheIssueWait(t *testing.T) {
+	w := newReview(t, config.MergeAuto, "", func(c *config.Config) { c.Comments.Language = "ja" })
+	w.step(2, answer("no", "no", "yes", finding("flag.txt", 1, "The flag is never read.")))
+	w.step(3, done("The finding does not hold."))
+	w.step(4, clean())
+	sha := w.passDone() // the review, then the fix run
+	d := w.lastDone().Marker
+	if w.starts() != 3 || d.Fix != marker.Review || d.SHA != sha {
+		t.Fatalf("starts=%d done=%+v, want the done of a fix run on the same commit", w.starts(), d)
+	}
+	w.passDone()
+	p := w.lastPost(w.ref)
+	if w.starts() != 3 || len(w.reviews()) != 1 {
+		t.Fatalf("starts=%d reviews=%d: the unchanged commit was reviewed again", w.starts(), len(w.reviews()))
+	}
+	if w.labels(w.ref) != "agent:waiting" || p.Marker.State != "waiting" || p.Marker.Reason != marker.Review {
+		t.Fatalf("labels=%q marker=%+v, want waiting(review)", w.labels(w.ref), p.Marker)
+	}
+	if !strings.Contains(p.Body, "The flag is never read.") || !strings.Contains(p.Body, "The finding does not hold.") || !strings.Contains(p.Body, "コミットを変えませんでした") {
+		t.Errorf("the wait lacks the finding, the fix run's answer or the reason:\n%s", p.Body)
+	}
+	if w.a.watched(w.ref) {
+		t.Error("the watch goes on after the wait")
+	}
+}

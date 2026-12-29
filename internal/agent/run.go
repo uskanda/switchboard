@@ -625,6 +625,15 @@ func (a *Agent) finish(ctx context.Context, pl *plan, sp *workspace.Space, d *De
 	}
 	verified := a.msg.notVerified
 	if cmd := p.VerifyCommand; cmd != "" {
+		// The command runs in the worktree. It ran on the commit only when the worktree held the commit and nothing
+		// else as it started: a file the run left uncommitted may be what made it pass.
+		clean, cerr := sp.Clean(ctx)
+		if cerr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			a.logf("%s: read the worktree before the verify command: %v; the done will not say verify=passed", is.Ref, cerr)
+		}
 		// The command runs code claude wrote, so it gets claude's environment: no forge token.
 		out, err := a.shell(ctx, sp.Dir(), claudecode.WithGoCache(claudecode.Env(a.Env, "subscription"), goCacheDir(a.Env)), cmd)
 		if ctx.Err() != nil {
@@ -634,7 +643,7 @@ func (a *Agent) finish(ctx context.Context, pl *plan, sp *workspace.Space, d *De
 			return o.verify(fmt.Sprintf(a.msg.verifyFailed, cmd) + "\n\n```\n" + tail(out) + "\n```")
 		}
 		verified = fmt.Sprintf(a.msg.verified, cmd)
-		o.Verified = true // the done says so (verify=passed), for the merge gate (ADR-089)
+		o.Verified = cerr == nil && clean // the done says so (verify=passed), for the merge gate (ADR-089)
 	}
 	body := fmt.Sprintf("Closes #%d\n\n## %s\n\n%s\n\n## %s\n\n%s\n", is.Ref.Number, a.msg.prSummary, d.Summary, a.msg.prVerification, verified)
 	problems, err := sp.CheckOutput(ctx, p.ProtectedPathsExtra, []string{d.Summary, body})

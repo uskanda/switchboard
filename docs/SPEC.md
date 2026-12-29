@@ -84,7 +84,7 @@ ready ──▶ running ──▶ waiting ──(信頼済みコメント)──
 - 受信箱はこのマーカーで端末名と待ち開始時刻を得る
 - 画像だけのコメントは `state=attachment` を持つ。待ちやdoneの判定では読み飛ばす（ADR-051）
 - 定期検査のissueの本文とコメントは `state=check` と `check=<検査の名前>` を持つ。待ちやdoneの判定では読み飛ばす（ADR-085）
-- doneのマーカーは、エージェントがその完了のために `verify_command` を動かして成功したときに `verify=passed` を持つ。外からpushされたコミットの完了（ADR-078）は `origin=outside` を持つ（ADR-089）
+- doneのマーカーは、エージェントがその完了のために `verify_command` を動かして成功したときに `verify=passed` を持つ。コマンドを始めるときに、worktreeにコミットしていない変更か追跡していないファイルがあったときは、持たない。外からpushされたコミットの完了（ADR-078）は `origin=outside` を持つ（ADR-089）
 - 判定役のコメントは `state=note reason=review` を持つ。確かめたコミットの `sha`、PR/MRの番号の `cr`、`result=ok|error` も持つ。`result=ok` のときは、止める指摘の件数の `blocking` と、`floor`、`critical`、`single` の答えも持つ。待ちやdoneの判定では読み飛ばす（ADR-090）
 - 人間のコメントにマーカーが含まれていても無視する（投稿者がエージェント用アカウント/自分のトークンであることも確認する）
 

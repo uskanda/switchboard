@@ -295,6 +295,14 @@ func (a *Agent) checkReview(ctx context.Context, ref forge.IssueRef, w *watch) {
 		a.endReview(ref, w, "the change request moved on to another commit")
 		return
 	}
+	if pi := pl.unfixedReview(di); note == nil && pi >= 0 {
+		// The fix run left the commit as the review read it. A second review of the same commit would only ask again
+		// until one answer differs: a person reads the findings and the fix run's answer.
+		a.endReview(ref, w, "the fix run left the commit as the review read it")
+		w.giveUp = a.reviewOutcome(pl, w, pl.comments[pi].Body, fmt.Sprintf(a.msg.reviewUnchanged, crName(ref, w.cr)))
+		a.writeGiveUp(ctx, ref, w)
+		return
+	}
 	a.mu.Lock()
 	kept := w.reviewNote
 	a.mu.Unlock()
@@ -335,7 +343,11 @@ func (a *Agent) checkReview(ctx context.Context, ref forge.IssueRef, w *watch) {
 	limit := a.Config.Agent.FixAttempts()
 	if fix.attempt > limit {
 		a.endReview(ref, w, "the review found something past the limit of fix runs")
-		w.giveUp = a.reviewOutcome(pl, w, body, fix.attempt-1, limit)
+		lead := fmt.Sprintf(a.msg.reviewFailed, crName(ref, w.cr), fix.attempt-1, limit)
+		if limit == 0 {
+			lead = fmt.Sprintf(a.msg.reviewNoFixes, crName(ref, w.cr))
+		}
+		w.giveUp = a.reviewOutcome(pl, w, body, lead)
 		a.writeGiveUp(ctx, ref, w)
 		return
 	}
@@ -384,6 +396,27 @@ func (pl *plan) doneAndNote() (done, note int) {
 		}
 	}
 	return -1, -1
+}
+
+// unfixedReview is the index of the review note whose findings the done post at index done answers without a new
+// commit, or -1: the done is that of a fix run for a review (fix=review), and the last review note before it found
+// something in the very commit the done names.
+func (pl *plan) unfixedReview(done int) int {
+	d := pl.markerAt(done)
+	if d == nil || d.Fix != marker.Review {
+		return -1
+	}
+	for i := done - 1; i >= 0; i-- {
+		m := pl.agentMarker(i)
+		if m == nil || !m.IsReview() {
+			continue
+		}
+		if n, ok := m.ReviewAnswer(); ok && n > 0 && m.SHA == d.SHA && m.CR == d.CR {
+			return i
+		}
+		return -1
+	}
+	return -1
 }
 
 // isReviewNote reports whether comment i is a review note of the agent.
@@ -716,15 +749,10 @@ func findingsOf(note string) string {
 	return strings.Join(lines, "\n")
 }
 
-// reviewOutcome is the wait (reason review) of a change whose review still finds something past the fix limit: the
-// findings of the note, and a summary of each fix run.
-func (a *Agent) reviewOutcome(pl *plan, w *watch, note string, made, limit int) *outcome {
+// reviewOutcome is the wait (reason review) of a change whose review still finds something that no fix run will
+// take up: lead says why, then come the findings of the note and a summary of each fix run.
+func (a *Agent) reviewOutcome(pl *plan, w *watch, note, lead string) *outcome {
 	o := &outcome{Run: newID(), Ack: pl.ack(), msg: a.msg}
-	cr := crName(pl.issue.Ref, w.cr)
-	lead := fmt.Sprintf(a.msg.reviewFailed, cr, made, limit)
-	if limit == 0 {
-		lead = fmt.Sprintf(a.msg.reviewNoFixes, cr)
-	}
 	parts := []string{lead}
 	if list := findingsOf(withoutMarker(note)); list != "" {
 		parts = append(parts, "**"+a.msg.reviewFindings+"**\n\n"+list)

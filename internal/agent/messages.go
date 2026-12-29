@@ -86,7 +86,7 @@ type texts struct {
 	reviewConfig, reviewChanged, reviewRules string
 	// The claim of a fix run of what a review found (attempt, limit), and the wait when the review still finds
 	// something past the fix limit: the title and the lead, as for the CI.
-	fixReview, reviewWaitTitle, reviewFailed, reviewNoFixes string
+	fixReview, reviewWaitTitle, reviewFailed, reviewNoFixes, reviewUnchanged string
 
 	// The progress comment of a run: its heading, the separators of a line, and a line withheld for a secret.
 	progressTitle, toolSep, purposeSep, noTools, progressWithheld string
@@ -216,6 +216,7 @@ var english = texts{
 	reviewWaitTitle:  "The review still finds problems",
 	reviewFailed:     "The review of %s found something that stops a merge again after %d automatic fix run(s); the limit is %d.",
 	reviewNoFixes:    "The review of %s found something that stops a merge. Automatic fixes are off (agent.max_fix_attempts is 0).",
+	reviewUnchanged:  "The fix run for the review of %s left the commit as it was, so what the review found still stands. The same commit is not reviewed again.",
 
 	conflictTitle:   "The change request still conflicts with the base branch",
 	conflictFailed:  "%s still conflicts with the base branch after %d automatic fix run(s); the limit is %d.",
@@ -375,6 +376,7 @@ var japanese = texts{
 	reviewWaitTitle:  "判定役の指摘が残っています",
 	reviewFailed:     "%sは、%d回自動で直した後も、判定役がマージを止める指摘を出しました。上限は%d回です。",
 	reviewNoFixes:    "%sに、判定役がマージを止める指摘を出しました。自動で直す設定は切ってあります（agent.max_fix_attemptsが0）。",
+	reviewUnchanged:  "%sの判定役の指摘を直す実行は、コミットを変えませんでした。判定役の指摘は残っています。同じコミットは、もう一度は判定しません。",
 
 	conflictTitle:   "baseとの衝突が残っています",
 	conflictFailed:  "%sは、%d回自動で直した後もbaseと衝突しています。上限は%d回です。",
