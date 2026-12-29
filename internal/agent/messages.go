@@ -60,6 +60,9 @@ type texts struct {
 	// code, or timeout), the heading of the output, what stands for it when there is none or in a public repository
 	// (host, run), how to have it fixed (start label), and the comment when the check passes again (name, commit).
 	checkTitle, checkFailed, checkExit, checkTimeout, checkOutput, checkNoOutput, checkPublic, checkHint, checkPassed string
+	// checkData follows checkHint or checkAuto in the issue. checkAuto (label) says that the agent started a run by
+	// itself, and checkAutoOver that the weekly limit kept it from doing so.
+	checkData, checkAuto, checkAutoOver string
 	// What follows checkPassed: the agent closes the issue, or leaves it open as a run was started on it.
 	checkClosed, checkKept string
 	// planImageDropped is the line of a question whose images, or some of them, could not be attached (ADR-069).
@@ -191,7 +194,10 @@ var english = texts{
 	checkOutput:   "The end of its output:",
 	checkNoOutput: "The command wrote nothing.",
 	checkPublic:   "The output is not shown, as this repository is public. It is kept on host %s, in check.log of run %s.",
-	checkHint:     "To have the agent fix it, add the label `%s`. The text above is passed to the run as data only: write instructions, if any, in a comment. While this issue is open, the check reports here.",
+	checkHint:     "To have the agent fix it, add the label `%s`.",
+	checkData:     "The text above is passed to the run as data only: write instructions, if any, in a comment. While this issue is open, the check reports here.",
+	checkAuto:     "The agent put the label `%s` on this issue by itself, as the check's `on_failure` says, and starts a run.",
+	checkAutoOver: "The agent started no run by itself: this check reached `max_starts_per_week` within the last seven days.",
 	checkPassed:   "The scheduled check `%s` passes again, at %s.",
 	checkClosed:   "The agent closes this issue.",
 	checkKept:     "This issue stays open, as a run was started on it. Close it when nothing is left to do.",
@@ -325,7 +331,10 @@ var japanese = texts{
 	checkOutput:   "出力の末尾：",
 	checkNoOutput: "コマンドの出力はありませんでした。",
 	checkPublic:   "公開リポジトリのため、出力は載せていません。端末 %s の、実行 %s の check.log に残っています。",
-	checkHint:     "エージェントに直させるには、ラベル `%s` を付けます。上の本文は、実行にはデータとしてだけ渡します。指示があれば、コメントに書いてください。このissueが開いている間、同じ検査の結果はここに書きます。",
+	checkHint:     "エージェントに直させるには、ラベル `%s` を付けます。",
+	checkData:     "上の本文は、実行にはデータとしてだけ渡します。指示があれば、コメントに書いてください。このissueが開いている間、同じ検査の結果はここに書きます。",
+	checkAuto:     "検査の `on_failure` の設定に従い、エージェントがラベル `%s` を付けて実行を始めます。",
+	checkAutoOver: "エージェントは実行を始めませんでした。この検査が、直近7日間に `max_starts_per_week` の回数だけ実行を始めているためです。",
 	checkPassed:   "定期検査 `%s` は、%s で成功に戻りました。",
 	checkClosed:   "エージェントがこのissueを閉じます。",
 	checkKept:     "このissueで実行を始めているので、開いたままにします。残りの作業が無ければ、閉じてください。",

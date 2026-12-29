@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -57,6 +58,10 @@ type checkRecord struct {
 	// Settled is the issue the agent closed, or left open for its run, when the check passed; it does not close that one
 	// while the check goes on passing.
 	Settled int `json:"settled,omitempty"`
+	// Starts are the times at which the check started a run by itself (on_failure), kept for a week to bound them,
+	// and StartedOn is the issue it last did so on: only there does a start label the agent put start a run.
+	Starts    []time.Time `json:"starts,omitempty"`
+	StartedOn int         `json:"started_on,omitempty"`
 	// Output is the end of the output of the last failure, for the run that fixes it; empty once the check passed.
 	Output string `json:"output,omitempty"`
 	// Report, when set, is a result not written to the forge yet; each poll tries again.
@@ -370,6 +375,7 @@ func (a *Agent) reportCheck(ctx context.Context, p config.Project, name string) 
 // closes, unless a run was started on it (ADR-087).
 func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, rec *checkRecord) error {
 	res, f := rec.Report, a.routeOf(p).Forge
+	start, over := a.autoStart(p, name, rec)
 	is, last, err := a.checkIssue(ctx, p, name, rec.Issue)
 	if err != nil {
 		return err
@@ -377,8 +383,13 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 	if is != nil {
 		rec.Issue = is.Ref.Number
 		if last.Run == res.Run {
+			// Written before the record was. A start the record lost with it is noted again, or the label the check
+			// put would not count.
+			if start != "" && rec.StartedOn != is.Ref.Number && slices.Contains(is.Labels, start) {
+				a.noteStart(p, name, rec, is.Ref, start)
+			}
 			a.closeCheck(ctx, p, name, is, rec)
-			return nil // written before the record was
+			return nil
 		}
 	}
 	m := marker.Marker{Host: a.Config.Host.Name, Run: res.Run, State: marker.Checked, Reason: marker.CheckPassed, At: a.now(), Check: name}
@@ -398,14 +409,25 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 		if _, err := labels.EnsureCheck(ctx, f, p.Owner, p.Repo, a.Config.Labels); err != nil {
 			return fmt.Errorf("create the label %s: %w", a.Config.Labels.Check, err)
 		}
-		body := a.checkText(p, res) + "\n\n" + fmt.Sprintf(a.msg.checkHint, a.Config.Labels.Ready) + "\n\n" + m.Format() + "\n"
+		body := a.checkText(p, res) + "\n\n" + a.startNote(start, over) + " " + a.msg.checkData + "\n\n" + m.Format() + "\n"
 		a.checkComment(projectRefOf(p), res.Run, "issue.md", body)
-		s, err := opener.CreateIssue(ctx, p.Owner, p.Repo, fmt.Sprintf(a.msg.checkTitle, name), body, []string{a.Config.Labels.Check})
+		with := []string{a.Config.Labels.Check}
+		if start != "" {
+			with = append(with, start)
+		}
+		s, err := opener.CreateIssue(ctx, p.Owner, p.Repo, fmt.Sprintf(a.msg.checkTitle, name), body, with)
 		if err != nil {
 			return fmt.Errorf("open the issue: %w", err)
 		}
 		ref, url, rec.Issue = s.Ref, s.URL, s.Ref.Number
 		a.Audit.Log("check.issue_opened", map[string]any{"issue": ref.String(), "check": name, "run": res.Run})
+		if start != "" {
+			a.noteStart(p, name, rec, ref, start)
+			// Saved now: an agent stopped before the report is done must still know the label as its own.
+			if err := a.saveCheck(projectRefOf(p), name, rec); err != nil {
+				a.checkTrouble(checkKey{p.Ref, name}, fmt.Errorf("save its record: %w", err))
+			}
+		}
 	case m.Reason == last.Reason && m.Digest == last.Digest:
 		// Nothing new to say. An issue left open after the check passed is closed here: one from before the agent
 		// closed them, or one whose close failed.
@@ -413,8 +435,34 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 		return nil
 	default:
 		text := a.checkText(p, res)
-		if !res.Failed {
+		switch {
+		case !res.Failed:
 			text = fmt.Sprintf(a.msg.checkPassed, name, short(res.Commit)) + " " + a.passedNote(is)
+		case a.started(is):
+			// A run was started on the issue: the new failure is for it, or for the person, to take up.
+		case start != "":
+			// The labels are read again, as SetLabels replaces them all: a label a person added meanwhile stays, and
+			// a start label of theirs wins.
+			now, _, err := f.Thread(ctx, is.Ref)
+			if err != nil {
+				return fmt.Errorf("read %s again: %w", is.Ref, err)
+			}
+			if now.State != "open" || a.started(now) {
+				break
+			}
+			// The label goes before the comment: when the comment fails and is posted again, the issue counts as
+			// started, and no second run starts.
+			if err := f.SetLabels(ctx, is.Ref, append(slices.Clone(now.Labels), start)); err != nil {
+				return fmt.Errorf("add the label %s: %w", start, err)
+			}
+			a.noteStart(p, name, rec, is.Ref, start)
+			// Saved now: were the comment to fail, the record would not be written, and the label would not count.
+			if err := a.saveCheck(projectRefOf(p), name, rec); err != nil {
+				return fmt.Errorf("save its record: %w", err)
+			}
+			text += "\n\n" + a.startNote(start, false)
+		case over:
+			text += "\n\n" + a.startNote("", true)
 		}
 		a.checkComment(is.Ref, res.Run, "comment.md", text)
 		c, err := f.PostComment(ctx, is.Ref, text+"\n\n"+m.Format()+"\n")
@@ -436,6 +484,70 @@ func (a *Agent) writeCheck(ctx context.Context, p config.Project, name string, r
 		a.closeCheck(ctx, p, name, is, rec)
 	}
 	return nil
+}
+
+// weekOfStarts is the time over which max_starts_per_week counts.
+const weekOfStarts = 7 * 24 * time.Hour
+
+// autoStart returns the start label the check name puts on its issue when it fails (on_failure), or "" when it starts
+// nothing by itself. over reports that it would start a run but has started max_starts_per_week of them within a
+// week: a fix that makes the check fail anew must not start fix after fix (ADR-088).
+func (a *Agent) autoStart(p config.Project, name string, rec *checkRecord) (label string, over bool) {
+	if rec.Report == nil || !rec.Report.Failed {
+		return "", false
+	}
+	for _, c := range p.Checks {
+		if c.Name != name {
+			continue
+		}
+		label = c.StartLabel(a.Config.Labels)
+		if label == "" {
+			return "", false
+		}
+		since := a.now().Add(-weekOfStarts)
+		rec.Starts = slices.DeleteFunc(rec.Starts, func(t time.Time) bool { return t.Before(since) })
+		if len(rec.Starts) >= c.StartLimit() {
+			return "", true
+		}
+		return label, false
+	}
+	return "", false
+}
+
+// noteStart records that the check put the start label on ref by itself.
+func (a *Agent) noteStart(p config.Project, name string, rec *checkRecord, ref forge.IssueRef, label string) {
+	rec.Starts, rec.StartedOn = append(rec.Starts, a.now().UTC()), ref.Number
+	a.logf("%s: put %s on %s by itself (on_failure); %d of its starts in the last week", checkKey{p.Ref, name}, label, ref, len(rec.Starts))
+	a.Audit.Log("check.auto_started", map[string]any{"issue": ref.String(), "check": name, "run": rec.Report.Run, "label": label, "starts": len(rec.Starts)})
+}
+
+// startNote says in the check's issue how a run starts on it: by the label the agent put, or by one a person adds,
+// with the reason when the weekly limit kept the agent from putting it.
+func (a *Agent) startNote(label string, over bool) string {
+	switch {
+	case label != "":
+		return fmt.Sprintf(a.msg.checkAuto, label)
+	case over:
+		return a.msg.checkAutoOver + " " + fmt.Sprintf(a.msg.checkHint, a.Config.Labels.Ready)
+	}
+	return fmt.Sprintf(a.msg.checkHint, a.Config.Labels.Ready)
+}
+
+// autoStarted reports whether the start label st on the issue is one a scheduled check of p put by itself: the issue
+// is that check's, the check still has on_failure for that label, and this host recorded the start. Call it only for
+// a label the agent's account added.
+func (a *Agent) autoStarted(p config.Project, is *forge.Issue, st string) bool {
+	name := a.judgeOf(is.Ref).CheckIssue(is)
+	if name == "" {
+		return false
+	}
+	for _, c := range p.Checks {
+		if c.Name == name && c.StartLabel(a.Config.Labels) == st {
+			rec, err := a.loadCheck(projectRefOf(p), name)
+			return err == nil && rec.StartedOn == is.Ref.Number
+		}
+	}
+	return false
 }
 
 // started reports whether a run was started on the issue: it carries a state label. Its plan, question or change
