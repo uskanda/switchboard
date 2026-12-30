@@ -366,8 +366,11 @@ type Project struct {
 	// without the key has "", which is never. No key sets it for every project (ADR-089).
 	Merge Merge `yaml:"merge"`
 	// MergeObserve makes the merge gate only record what it would do in this project. It does nothing where Merge is
-	// never.
-	MergeObserve bool `yaml:"merge_observe"`
+	// never. Load sets it from MergeObserveKey: a project the gate covers only records unless the file says
+	// merge_observe: false, so that a forgotten line does not hand the merges over.
+	MergeObserve bool `yaml:"-"`
+	// MergeObserveKey is merge_observe as the file has it; nil when the key is absent.
+	MergeObserveKey *bool `yaml:"merge_observe"`
 
 	Forge string `yaml:"-"`
 	Owner string `yaml:"-"`
@@ -710,6 +713,11 @@ func (c *Config) applyDefaults(approveWritten bool) {
 	c.Agent.Browser = expandHome(c.Agent.Browser)
 	for i := range c.Projects {
 		set(&c.Projects[i].BaseBranch, "main")
+		if k := c.Projects[i].MergeObserveKey; k != nil {
+			c.Projects[i].MergeObserve = *k
+		} else {
+			c.Projects[i].MergeObserve = c.Projects[i].Reviewed()
+		}
 		c.Projects[i].Path = expandHome(c.Projects[i].Path)
 		if strings.HasPrefix(c.Projects[i].Icon, "~/") {
 			c.Projects[i].Icon = expandHome(c.Projects[i].Icon)

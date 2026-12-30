@@ -889,7 +889,7 @@ agent:
 
 ### CIのあとの判定役の実行
 
-プロジェクトの `merge` は、PRやMRを、人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` のどれかである（ADR-089）。キーが無ければ `never` で、そのプロジェクトの動きは変わらない。値は `config.yaml` からだけ読み、受信箱のWeb表示からは変えられない。`always` と `auto` のプロジェクトでは、ここに書く判定役の実行と、次の節の関門が動く。関門は、条件が全部そろったPR/MRをマージする。`merge_observe: true` を書いたプロジェクトでは、関門は判定を記録するだけで、マージしない。初めは、`merge_observe: true` を書いて始めることを勧める。
+プロジェクトの `merge` は、PRやMRを、人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` のどれかである（ADR-089）。キーが無ければ `never` で、そのプロジェクトの動きは変わらない。値は `config.yaml` からだけ読み、受信箱のWeb表示からは変えられない。`always` と `auto` のプロジェクトでは、ここに書く判定役の実行と、次の節の関門が動く。`merge` を書いただけのプロジェクトでは、関門は判定を記録するだけで、マージしない。`merge_observe: false` を書いたプロジェクトでだけ、関門は、条件が全部そろったPR/MRをマージする。初めは、`merge_observe` を書かずに始めることを勧める。
 
 ```yaml
 projects:
@@ -932,13 +932,13 @@ agent:
 
 ### マージの関門
 
-受信箱のサービスは、`merge` が `always` か `auto` のプロジェクトの完了のissueを、関門で判定する（ADR-089）。条件が全部そろったPR/MRを、関門は受信箱のトークンでマージする。プロジェクトに `merge_observe: true` を書くと、関門はマージしない。判定を記録し、受信箱のWeb表示に理由を出すだけである。人は、どちらのときも、今までどおりマージできる。初めは `merge_observe: true` で動かし、記録を見てから、関門に任せるプロジェクトを選ぶことを勧める。
+受信箱のサービスは、`merge` が `always` か `auto` のプロジェクトの完了のissueを、関門で判定する（ADR-089）。`merge` を書いただけのプロジェクトでは、関門はマージしない。判定を記録し、受信箱のWeb表示に理由を出すだけである（記録だけ）。`merge_observe: false` を書いたプロジェクトでだけ、条件が全部そろったPR/MRを、関門が受信箱のトークンでマージする。人は、どちらのときも、今までどおりマージできる。初めは記録だけで動かし、記録を見てから、関門に任せるプロジェクトを選ぶことを勧める。
 
 ```yaml
 projects:
   - ref: gh:you/app
     merge: auto
-    merge_observe: true   # 記録だけ。外すと、関門がマージする
+    # merge_observe: false   # この行を書くと、関門がマージする。書かなければ、記録だけ
 ```
 
 関門は、`inbox.refresh_interval` ごとに判定する。Web表示を開いていなくても判定する。そのとき、次のものを、受信箱のトークンでフォージから読む。
@@ -1105,7 +1105,7 @@ inbox:
 
 ```console
 $ switchboard inbox gate status
-gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
+gate: on (where merge_observe is false, it merges what meets every condition, at most 10 change requests a day in one project)
   as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
 projects:
   gh:you/site  always  lowered to auto since 2026-12-30 09:31 (the CI of the base branch failed after #41): switchboard inbox gate restore gh:you/site puts it back
@@ -1134,10 +1134,10 @@ gh:you/site goes by its configured merge again (the gate had lowered it from alw
 
 ```console
 $ switchboard inbox gate status
-gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
+gate: on (where merge_observe is false, it merges what meets every condition, at most 10 change requests a day in one project)
   as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
 projects:
-  gh:you/app   auto    merge_observe
+  gh:you/app   auto    merge_observe (records only: merge_observe: false lets the gate merge)
   gh:you/site  always
 merged: 1 change request(s) within 24 hours, 2 within 7 days
   gh:you/site#31  #32  9d2e7c1  always  2026-12-27 21:40

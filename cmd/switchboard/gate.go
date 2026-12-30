@@ -50,7 +50,7 @@ func gateStatus(w io.Writer, cfg *config.Config, d state.Dir) error {
 		fmt.Fprintf(w, "gate: stopped since %s (on the page, or with switchboard inbox gate stop); switchboard inbox gate resume lets it merge again\n",
 			st.Stopped.At.Local().Format("2006-01-02 15:04"))
 	default:
-		fmt.Fprintf(w, "gate: on (it merges what meets every condition, at most %d change requests a day in one project)\n", cfg.Inbox.MergeGate.PerDay())
+		fmt.Fprintf(w, "gate: on (where merge_observe is false, it merges what meets every condition, at most %d change requests a day in one project)\n", cfg.Inbox.MergeGate.PerDay())
 	}
 	fmt.Fprintln(w, "  as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts")
 	fmt.Fprintln(w, "projects:")
@@ -64,7 +64,7 @@ func gateStatus(w io.Writer, cfg *config.Config, d state.Dir) error {
 		covered++
 		var notes []string
 		if p.MergeObserve {
-			notes = append(notes, "merge_observe")
+			notes = append(notes, "merge_observe (records only: merge_observe: false lets the gate merge)")
 		}
 		if now := st.LevelOf(p.Ref, l); now != l {
 			lowered, _ := st.Lowered(p.Ref)

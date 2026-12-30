@@ -18,7 +18,7 @@ The project site is at <https://uskanda.github.io/switchboard/>.
 2. The agent on the host in charge of the project runs `claude -p` in a worktree of its own for the issue
 3. If a run ends with a question, the agent posts it as an issue comment and the issue becomes `agent:waiting`. Telegram and the Android app notify you of waiting issues
 4. Reply from the inbox (`switchboard inbox`, the web inbox, or the app), and the agent resumes the run on the same issue
-5. Once the work is done, the agent pushes a branch that passed the verify command, opens a draft PR/MR, and sets `agent:done`. You can merge it from the inbox. In a project whose `merge` you set to `always` or `auto`, the inbox service's merge gate merges it once it meets every condition ([guide](docs/GUIDE.md#the-merge-gate))
+5. Once the work is done, the agent pushes a branch that passed the verify command, opens a draft PR/MR, and sets `agent:done`. You can merge it from the inbox. In a project whose `merge` you set to `always` or `auto`, the inbox service's merge gate records whether it meets every condition, and merges it once you also set `merge_observe: false` ([guide](docs/GUIDE.md#the-merge-gate))
 
 When CI fails, a push is rejected, or the branch conflicts with the base, the agent automatically starts a run to fix it.
 
