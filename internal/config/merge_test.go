@@ -169,3 +169,35 @@ func TestMergeLevelsRunFromAlwaysToNever(t *testing.T) {
 		}
 	}
 }
+
+// A project the gate covers only records until the configuration says, in so many words, that the gate may merge:
+// a forgotten line must not hand the merges over.
+func TestAProjectWithMergeOnlyRecordsUnlessToldToMerge(t *testing.T) {
+	for lines, observe := range map[string]bool{
+		"    merge: auto\n":                           true,
+		"    merge: always\n":                         true,
+		"    merge: auto\n    merge_observe: true\n":  true,
+		"    merge: auto\n    merge_observe: false\n": false,
+	} {
+		c, err := Load(write(t, withMerge(lines, "")))
+		if err != nil {
+			t.Fatalf("%q: %v", lines, err)
+		}
+		if got := c.Projects[0].MergeObserve; got != observe {
+			t.Errorf("%q: observe=%v, want %v", lines, got, observe)
+		}
+	}
+}
+
+// The default holds after the configuration is read again, too.
+func TestARereadProjectWithMergeOnlyRecords(t *testing.T) {
+	w, p := newWatcher(t, valid)
+	save(t, p, withMerge("    merge: auto\n", ""), time.Now().Add(time.Minute))
+	ch, err := w.Check()
+	if err != nil || ch == nil {
+		t.Fatalf("Check = %+v, %v; want a change", ch, err)
+	}
+	if len(ch.Projects) != 2 || !ch.Projects[0].MergeObserve {
+		t.Fatalf("reread projects = %+v, want the first to only record", ch.Projects)
+	}
+}
