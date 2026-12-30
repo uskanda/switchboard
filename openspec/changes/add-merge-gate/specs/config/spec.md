@@ -18,12 +18,16 @@
 - **THEN** 設定の誤りが報告され、その項目の場所が示される
 
 ### Requirement: 記録だけの設定
-設定の `projects` の各項目は、真偽値の `merge_observe` を持てなければならない（MUST）。無いときは偽とする。
+設定の `projects` の各項目は、真偽値の `merge_observe` を持てなければならない（MUST）。無いときは、`merge` が `always` か `auto` の項目で真とする。関門がマージするのは、`merge_observe: false` を書いた項目だけである。
 `merge` が `never` の項目と、`merge` の無い項目では、`merge_observe` は何もしない。
 
 #### Scenario: 記録だけで始める
-- **WHEN** あるプロジェクトに `merge: auto` と `merge_observe: true` を書く
+- **WHEN** あるプロジェクトに `merge: auto` だけを書く
 - **THEN** 誤りにならず、そのプロジェクトは記録だけの対象になる
+
+#### Scenario: 関門に任せる
+- **WHEN** あるプロジェクトに `merge: auto` と `merge_observe: false` を書く
+- **THEN** そのプロジェクトは、関門がマージする対象になる
 
 ### Requirement: 関門の設定
 設定の `inbox` は、`merge_gate` を持てなければならない（MUST）。`merge_gate` は、真偽値の `enabled` と、整数の `max_per_day` を持つ。

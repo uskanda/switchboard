@@ -101,7 +101,7 @@ projects:
     plan_first: never                 # how agent:ready starts: always (with a plan, as agent:plan), auto (with a plan unless the issue is clear), never (true and false still read as always and never)
     # plan_web_fetch: false           # overrides agent.plan_web_fetch; false keeps WebFetch away from this project's plan runs, as for secret code
     # merge: never                    # how far PRs/MRs may be merged without a person: always, auto, never. always and auto start a review run after the CI of each done commit, and the inbox service's merge gate judges their done issues (docs/GUIDE.md); only this file sets it
-    # merge_observe: true             # the merge gate only records its verdicts for this project and merges nothing (switchboard inbox gate report); without it, the gate merges what meets every condition. Start with it
+    # merge_observe: false            # lets the merge gate merge what meets every condition in this project. Without it (or with true), the gate only records its verdicts and merges nothing (switchboard inbox gate report). Start without it
     # max_parallel: 1                 # runs of this project at once, within agent.max_parallel; none when unset
     # icon: "🚀"                      # the web inbox's icon: an https:// image URL, an image file (/ or ~/), or one emoji; the forge's avatar when unset
   # - ref: gl:YOUR_GROUP/switchboard-sandbox   # gl:group/project, or gl:group/sub/project

@@ -893,7 +893,7 @@ agent:
 
 ### The review run after the CI
 
-A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. In an `always` or `auto` project, the review run described here and the merge gate of the next section run. The gate merges a PR/MR that meets every condition. In a project that sets `merge_observe: true`, the gate only records its verdict and does not merge. Start with `merge_observe: true`.
+A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. In an `always` or `auto` project, the review run described here and the merge gate of the next section run. In a project that sets only `merge`, the gate only records its verdict and does not merge. Only where `merge_observe: false` is written does the gate merge a PR/MR that meets every condition. Start without `merge_observe`.
 
 ```yaml
 projects:
@@ -936,13 +936,13 @@ agent:
 
 ### The merge gate
 
-The inbox service judges the done issues of the projects whose `merge` is `always` or `auto` with the merge gate (ADR-089). The gate merges a PR/MR that meets every condition, with the inbox token. In a project that sets `merge_observe: true`, the gate records its verdict and shows the reason in the web inbox, and does not merge. A person can still merge in both cases. Start a project with `merge_observe: true`, read the record, then choose the projects to entrust to the gate.
+The inbox service judges the done issues of the projects whose `merge` is `always` or `auto` with the merge gate (ADR-089). In a project that sets only `merge`, the gate does not merge: it records its verdict and shows the reason in the web inbox (record only). Only in a project that sets `merge_observe: false` does the gate merge a PR/MR that meets every condition, with the inbox token. A person can still merge in both cases. Start a project as record only, read the record, then choose the projects to entrust to the gate.
 
 ```yaml
 projects:
   - ref: gh:you/app
     merge: auto
-    merge_observe: true   # record only; without it, the gate merges
+    # merge_observe: false   # with this line, the gate merges; without it, record only
 ```
 
 The gate judges every `inbox.refresh_interval`, also while no web page is open. It reads these from the forge with the inbox token:
@@ -1109,7 +1109,7 @@ Once you have found and fixed the cause, put the level back on the host of the i
 
 ```console
 $ switchboard inbox gate status
-gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
+gate: on (where merge_observe is false, it merges what meets every condition, at most 10 change requests a day in one project)
   as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
 projects:
   gh:you/site  always  lowered to auto since 2026-12-30 09:31 (the CI of the base branch failed after #41): switchboard inbox gate restore gh:you/site puts it back
@@ -1138,10 +1138,10 @@ Each time its verdict changes, the gate adds one line to `inbox/gate-observe.jso
 
 ```console
 $ switchboard inbox gate status
-gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
+gate: on (where merge_observe is false, it merges what meets every condition, at most 10 change requests a day in one project)
   as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
 projects:
-  gh:you/app   auto    merge_observe
+  gh:you/app   auto    merge_observe (records only: merge_observe: false lets the gate merge)
   gh:you/site  always
 merged: 1 change request(s) within 24 hours, 2 within 7 days
   gh:you/site#31  #32  9d2e7c1  always  2026-12-27 21:40
