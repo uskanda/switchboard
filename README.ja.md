@@ -150,6 +150,8 @@ make verify
 
 `make audit` は、出荷するnpmの依存にある、既知の重大（critical）と高（high）の脆弱性を一覧にする。npmのレジストリに問い合わせ、結果はコードを変えなくても変わるので、`make verify` とCIでは動かさない。定期検査で `node scripts/audit.mjs` を動かす。
 
+`make audit-go` は、同じことをGoで行う。既知の脆弱性のうち、2つのプログラムがそのコードを呼びうるものを、標準ライブラリも含めて一覧にする。[govulncheck](https://go.dev/doc/security/vuln)（macOSでは `brew install govulncheck`）、`vuln.go.dev` への通信、モジュールキャッシュにあるGoのモジュールが要る。定期検査では `node scripts/audit-go.mjs` を動かす。
+
 実物の `claude` で、着手から質問、返答、完了までを通す確認もある。モデルを呼ぶため、`make verify` とCIでは動かない。
 
 ```bash
