@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { IssueRef } from "@/components/IssueRef";
 import { Loading } from "@/components/Loading";
+import { GateNote } from "@/components/GateNote";
 import { AutoMergeBadge, CancelAutoMergeButton, MergeButton, changeName } from "@/components/MergeButton";
 import { DenialsBox, IssueGrants } from "@/components/PermissionGrants";
 import { PlanQuestions, QuestionChips } from "@/components/PlanQuestions";
@@ -471,6 +472,8 @@ export function IssuePane({ issueRef }: { issueRef: string }) {
   // A merge waiting for the fix of a conflict starts and ends without the issue changing on the forge, so the detail
   // is not read again: the listing says whether one waits, and the detail only until the first listing arrives.
   const autoMerge = !!(item ? item.auto_merge : !inbox && detail?.auto_merge);
+  // What the merge gate decided changes without the issue changing too (a CI ends), so it is read as the waiting merge is.
+  const gate = item ? item.gate : !inbox ? detail?.gate : undefined;
   const now = detail && markOf(detail);
   // The reply stays said to be sent only while the issue is still in the wait (or the done state) it answered.
   const sent = !!sentAt && !!detail && !!now && !gone && replyable && !running && !queued && now.since === sentAt.since && now.waitKey === sentAt.waitKey;
@@ -619,6 +622,7 @@ export function IssuePane({ issueRef }: { issueRef: string }) {
                 {autoMerge && <CancelAutoMergeButton issueRef={detail.ref} number={detail.change_number} />}
               </div>
             )}
+            {finished && !gone && gate && <GateNote gate={gate} />}
           </>
         )}
       </div>

@@ -99,6 +99,9 @@ type Item struct {
 	// AutoMerge is set by the inbox service on a done issue whose merge it waits to make (ADR-048); the listing of the
 	// inbox itself never sets it.
 	AutoMerge *inboxapi.AutoMerge `json:"auto_merge,omitempty"`
+	// Gate is set by the inbox service on a done issue of a project the merge gate covers (ADR-089); the listing of
+	// the inbox itself never sets it.
+	Gate *inboxapi.Gate `json:"gate,omitempty"`
 }
 
 // The states of an Item.

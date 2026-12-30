@@ -33,6 +33,8 @@ func init() {
 	cli.Register("agent run", agentRun)
 	cli.Register("agent status", agentStatus)
 	cli.Register("inbox serve", inboxServe)
+	cli.Register("inbox gate status", inboxGateStatus)
+	cli.Register("inbox gate report", inboxGateReport)
 	cli.Register("inbox", inboxList)
 	cli.Register("show", inboxShow)
 	cli.Register("reply", inboxReply)

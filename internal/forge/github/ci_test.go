@@ -133,3 +133,44 @@ func TestBranchHead(t *testing.T) {
 		t.Fatalf("missing branch: err = %v", err)
 	}
 }
+
+// A commit can have more runs, jobs and statuses than one page holds: the failed job of a later page still counts.
+func TestCommitChecksReadsEveryPage(t *testing.T) {
+	s, c := newServer(t)
+	paged := func(path string, first, second map[string]any) {
+		s.on("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") == "2" {
+				jsonReply(second)(w, r)
+				return
+			}
+			q := r.URL.Query()
+			q.Set("page", "2")
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?%s>; rel="next"`, r.Host, path, q.Encode()))
+			jsonReply(first)(w, r)
+		})
+	}
+	paged("/repos/o/r/actions/runs",
+		map[string]any{"total_count": 2, "workflow_runs": []map[string]any{{"id": 1, "name": "CI", "status": "completed"}}},
+		map[string]any{"total_count": 2, "workflow_runs": []map[string]any{{"id": 2, "name": "Late", "status": "completed"}}})
+	paged("/repos/o/r/actions/runs/1/jobs",
+		map[string]any{"total_count": 2, "jobs": []map[string]any{{"id": 11, "name": "first", "status": "completed", "conclusion": "success"}}},
+		map[string]any{"total_count": 2, "jobs": []map[string]any{{"id": 12, "name": "last", "status": "completed", "conclusion": "failure"}}})
+	s.on("GET /repos/o/r/actions/runs/2/jobs", jsonReply(map[string]any{"jobs": []map[string]any{
+		{"id": 21, "name": "only", "status": "completed", "conclusion": "success"},
+	}}))
+	paged("/repos/o/r/commits/abc/status",
+		map[string]any{"total_count": 2, "statuses": []map[string]any{{"context": "ext/a", "state": "success"}}},
+		map[string]any{"total_count": 2, "statuses": []map[string]any{{"context": "ext/late", "state": "failure"}}})
+	checks, err := c.CommitChecks(ctx, "o", "r", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ch := range checks {
+		got = append(got, ch.Name+"="+ch.Conclusion)
+	}
+	want := []string{"CI / first=success", "CI / last=failure", "Late / only=success", "ext/a=success", "ext/late=failure"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("checks = %v, want %v", got, want)
+	}
+}

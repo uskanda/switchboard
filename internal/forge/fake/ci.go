@@ -100,11 +100,19 @@ func (f *Forge) CheckLog(_ context.Context, _, _ string, c forge.Check) (string,
 	return f.ciState().logs[c.Job], nil
 }
 
+// HeadCalls is how many times ChangeRequestHead was called.
+func (f *Forge) HeadCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.headCalls
+}
+
 // ChangeRequestHead implements forge.CI and forge.Merges. A change request recorded with SetChange is read from there;
 // any other from PRs.
 func (f *Forge) ChangeRequestHead(_ context.Context, owner, repo string, number int) (*forge.ChangeRequestState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.headCalls++
 	if f.FailHead != nil {
 		return nil, f.FailHead
 	}

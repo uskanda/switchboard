@@ -62,6 +62,15 @@ type Forge struct {
 	// FailHead, when set, is returned by every ChangeRequestHead call.
 	FailHead error
 	changes  map[string]*Change // change requests by changeKey, for MergeChangeRequest
+	// FailChanges, when set, is returned by every ChangeRequestFiles call; FailBranchFile by every BranchFile call.
+	FailChanges     error
+	FailBranchFile  error
+	files           map[string]*forge.ChangeSet // by changeKey, for ChangeRequestFiles
+	branchFiles     map[string][]byte           // "owner/repo:branch:path" -> content, for BranchFile
+	fileCalls       int                         // calls of ChangeRequestFiles
+	branchFileCalls int                         // calls of BranchFile
+	threadCalls     int                         // calls of Thread
+	headCalls       int                         // calls of ChangeRequestHead
 	// FailUpload, when set, is returned by every Upload call.
 	FailUpload error
 	// Uploaded are the base names of the files Upload took, in order.
@@ -361,10 +370,25 @@ func (f *Forge) DeleteIssue(ref forge.IssueRef) {
 	delete(f.repos[ref.Owner+"/"+ref.Repo].issues, ref.Number)
 }
 
+// ThreadCalls is how many times Thread was called.
+func (f *Forge) ThreadCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.threadCalls
+}
+
+// SetIssueAuthor makes author the one who opened the issue.
+func (f *Forge) SetIssueAuthor(ref forge.IssueRef, author forge.User) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.issue(ref).data.Author = author
+}
+
 // Thread implements forge.Forge.
 func (f *Forge) Thread(_ context.Context, ref forge.IssueRef) (*forge.Issue, []forge.Comment, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.threadCalls++
 	if (f.failThreadOf == nil || *f.failThreadOf == ref) && nth(&f.failThread) {
 		return nil, nil, f.failThreadEr
 	}

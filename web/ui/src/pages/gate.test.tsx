@@ -1,0 +1,127 @@
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppRoutes } from "@/App";
+import { gateReason } from "@/lib/api";
+import { setLanguageChoice } from "@/lib/i18n";
+
+type Answer = { status: number; body?: unknown };
+
+/** answer makes fetch reply by "METHOD path". */
+function answer(routes: Record<string, Answer>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const key = `${init?.method ?? "GET"} ${input}`;
+      const a = routes[key];
+      if (!a && key === "GET /api/inbox") return new Response(JSON.stringify({ items: [], errors: [], fetched_at: "" }), { status: 200 });
+      if (!a) return new Response(JSON.stringify({ code: "not_found", message: key }), { status: 404 });
+      return new Response(a.status === 204 ? null : JSON.stringify(a.body), { status: a.status });
+    }),
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+function at(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AppRoutes />
+    </MemoryRouter>,
+  );
+}
+
+type Gate = { level: string; verdict: string; reason?: string; at: string };
+
+const done = {
+  project: "o/r", url: "https://github.test/o/r/issues/12", waiting_since: null, question: "?", reason: "",
+  n: 1, state: "done", ref: "gh:o/r#12", number: 12, title: "Finished", host: "desk",
+  done_since: new Date(Date.now() - 2 * 3600_000).toISOString(), change_url: "https://github.test/o/r/pull/48", change_number: 48, change_sha: "abc",
+};
+const detail = {
+  ref: "gh:o/r#12", title: "Finished", url: "https://github.test/o/r/issues/12", waiting: false, done: true, host: "desk",
+  state: "done", reason: "?", since: done.done_since, post: "### The work is done",
+  change_url: "https://github.test/o/r/pull/48", change_number: 48, change_sha: "abc",
+};
+const detailPath = "GET /api/issue?ref=gh%3Ao%2Fr%2312";
+const page = "/issue/gh%3Ao%2Fr%2312";
+
+/** serve answers the listing and the issue's own read with gate on both, or on neither. */
+function serve(gate?: Gate) {
+  answer({
+    "GET /api/inbox": { status: 200, body: { items: [{ ...done, gate }], errors: [], fetched_at: "", gate_state: gate && { running: true } } },
+    [detailPath]: { status: 200, body: { ...detail, gate } },
+  });
+}
+
+describe("the merge gate on the page of one issue", () => {
+  it("shows the level and the reason the gate does not merge, and keeps the merge button", async () => {
+    serve({ level: "auto", verdict: "hold", reason: "human_paths", at: new Date().toISOString() });
+    at(page);
+    const note = await screen.findByRole("note", { name: "マージの関門" });
+    expect(note).toHaveTextContent("条件つき（auto）");
+    expect(note).toHaveTextContent("マージしません");
+    expect(note).toHaveTextContent("人に回すパス（human_paths）に触れています。");
+    expect(screen.getAllByRole("button", { name: "PR #48をマージ" }).length).toBeGreaterThan(0);
+  });
+
+  it("says that the gate only records when every condition is met", async () => {
+    serve({ level: "always", verdict: "hold", reason: "observe", at: new Date().toISOString() });
+    at(page);
+    const note = await screen.findByRole("note", { name: "マージの関門" });
+    expect(note).toHaveTextContent("任せる（always）");
+    expect(note).toHaveTextContent("条件はそろっていますが、記録だけにしています。");
+  });
+
+  it("says that the gate merges when its verdict is to merge", async () => {
+    serve({ level: "always", verdict: "merge", at: new Date().toISOString() });
+    at(page);
+    const note = await screen.findByRole("note", { name: "マージの関門" });
+    expect(note).toHaveTextContent("条件がそろいました。マージします。");
+    expect(note).not.toHaveTextContent("マージしません");
+  });
+
+  it("shows nothing of the gate on an issue without one", async () => {
+    serve();
+    at(page);
+    expect((await screen.findAllByRole("button", { name: "PR #48をマージ" })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("note", { name: "マージの関門" })).toBeNull();
+  });
+
+  it("shows a reason it does not know as it came", async () => {
+    serve({ level: "auto", verdict: "hold", reason: "a_later_reason", at: new Date().toISOString() });
+    at(page);
+    expect(await screen.findByRole("note", { name: "マージの関門" })).toHaveTextContent("a_later_reason");
+  });
+
+  it("is in English when the language is English", async () => {
+    setLanguageChoice("en");
+    serve({ level: "auto", verdict: "hold", reason: "ci_pending", at: new Date().toISOString() });
+    at(page);
+    const note = await screen.findByRole("note", { name: "Merge gate" });
+    expect(note).toHaveTextContent("Conditional (auto)");
+    expect(note).toHaveTextContent("Not merging");
+    expect(note).toHaveTextContent("The CI has not finished.");
+    expect(screen.getAllByRole("button", { name: "Merge PR #48" }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("gateReason", () => {
+  // The reasons the inbox service gives (internal/gate and inboxserve.NotJudged): each has a sentence in both languages.
+  const reasons = [
+    "stopped", "shared_inbox", "observe", "daily_limit", "base_pending", "no_change_request", "edited", "instruction", "pushed",
+    "not_open", "wrong_base", "conflict", "computing", "unreadable", "ci_pending", "ci_failed", "no_ci", "base_red",
+    "review_pending", "review_error", "blocking", "floor", "unattended", "rules_invalid", "human_paths", "too_large",
+    "critical", "not_single", "refused", "forbidden", "not_judged",
+  ];
+  it.each(reasons)("has a sentence for %s in both languages", (reason) => {
+    for (const lang of ["ja", "en"] as const) {
+      const text = gateReason(lang, reason);
+      expect(text).not.toBe(reason);
+      expect(text.length).toBeGreaterThan(5);
+    }
+  });
+});

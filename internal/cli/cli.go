@@ -23,6 +23,8 @@ var commands = []*command{
 	{words: []string{"agent", "run"}, summary: "poll the projects assigned to this host and run claude on their issues"},
 	{words: []string{"agent", "status"}, summary: "show the projects of this host and the issues being run"},
 	{words: []string{"inbox", "serve"}, summary: "serve the inbox to the web inbox on a Unix socket, with the inbox tokens"},
+	{words: []string{"inbox", "gate", "status"}, summary: "show whether the merge gate runs, the projects it covers and how many verdicts it recorded"},
+	{words: []string{"inbox", "gate", "report"}, summary: "show the verdicts the merge gate recorded beside what became of each change request"},
 	{words: []string{"inbox"}, summary: "list the waiting issues of every configured project"},
 	{words: []string{"show"}, summary: "show the agent's last post on one waiting or done issue"},
 	{words: []string{"reply"}, summary: "post a reply to one waiting or done issue"},

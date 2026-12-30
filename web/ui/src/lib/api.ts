@@ -37,7 +37,93 @@ export type Item = {
   notes?: number;
   /** Set while the inbox service waits to merge the change request once the agent has fixed its conflict. */
   auto_merge?: AutoMerge;
+  /** Set on a done issue of a project the merge gate covers: what the gate decided on its change request. */
+  gate?: Gate;
 };
+
+/**
+ * Gate is what the merge gate decided on the change request of a done issue: the level of the project's merge, the
+ * verdict, the reason it does not merge (a code such as ci_pending), and when it judged.
+ */
+export type Gate = { level: string; verdict: "merge" | "hold" | (string & {}); reason?: string; at: string };
+
+/** GateState is the state of the merge gate as a whole: whether it runs, and why not ("config" or "shared_inbox"). */
+export type GateState = { running: boolean; stopped?: string };
+
+/** gateReason says why the merge gate does not merge, in a sentence; a reason it does not know shows as it came. */
+export function gateReason(lang: Lang, reason: string | undefined): string {
+  const known = gateReasons[lang] as Record<string, string>;
+  return (reason !== undefined && known[reason]) || (reason ?? "");
+}
+
+const gateReasons = defineMessages({
+  ja: {
+    stopped: "関門は止まっています。",
+    shared_inbox: "グループと共有する受信箱では、関門はマージしません。",
+    observe: "条件はそろっていますが、記録だけにしています。",
+    daily_limit: "このプロジェクトの1日の上限に達しています。",
+    base_pending: "前のマージの後の、統合先のCIを待っています。",
+    no_change_request: "完了の投稿に、PR/MRとコミットがありません。",
+    edited: "完了の投稿か判定役のコメントを、エージェントでも信頼済みの人でもない人が編集しています。",
+    instruction: "完了のあとに、信頼済みの人のコメントがあります。",
+    pushed: "エージェントのものでないコミットがあるか、完了のあとにコミットが増えています。",
+    not_open: "PR/MRが開いていません。",
+    wrong_base: "PR/MRの宛先が、統合先のブランチではありません。",
+    conflict: "統合先のブランチと衝突しています。",
+    computing: "衝突の有無を、フォージが計算中です。",
+    unreadable: "PR/MRの状態、変更したファイル、CIのどれかを読めませんでした。",
+    ci_pending: "CIが終わっていません。",
+    ci_failed: "CIが失敗しています。",
+    no_ci: "CIが無く、エージェントの検証が通った印もありません。",
+    base_red: "統合先のブランチのCIが失敗しています。",
+    review_pending: "このコミットの判定役の答えが、まだありません。",
+    review_error: "判定役が答えを出せませんでした。",
+    blocking: "判定役が、マージを止める指摘を出しています。",
+    floor: "人がマージすると決めてあるファイルか内容に触れています。",
+    unattended: "定期検査のissueで、人が関わっていません。",
+    rules_invalid: "ルールのファイル（.claude/merge-rules.json）を読めないか、形が違います。",
+    human_paths: "人に回すパス（human_paths）に触れています。",
+    too_large: "ルールの大きさの上限を超えています。",
+    critical: "判定役が、重要な部分に触れないと答えていません。",
+    not_single: "判定役が、目的が1つだと答えていません。",
+    refused: "フォージがマージを断りました。",
+    forbidden: "受信箱のトークンに、マージする権限がありません。",
+    not_judged: "まだ判定していません。",
+  },
+  en: {
+    stopped: "The gate is stopped.",
+    shared_inbox: "The gate does not merge in an inbox shared with groups.",
+    observe: "Every condition is met, but the gate only records here.",
+    daily_limit: "The project's daily limit of merges is reached.",
+    base_pending: "Waiting for the CI of the base branch after the previous merge.",
+    no_change_request: "The done post names no pull or merge request and commit.",
+    edited: "The done post or the review note was edited by someone who is neither the agent nor a trusted person.",
+    instruction: "A trusted person commented after the done post.",
+    pushed: "A commit that is not the agent's was pushed, or commits were added after the done post.",
+    not_open: "The pull or merge request is not open.",
+    wrong_base: "The pull or merge request does not target the base branch.",
+    conflict: "It conflicts with the base branch.",
+    computing: "The forge is still computing whether it conflicts.",
+    unreadable: "The state, the changed files or the CI of the pull or merge request could not be read.",
+    ci_pending: "The CI has not finished.",
+    ci_failed: "The CI failed.",
+    no_ci: "There is no CI, and no mark that the agent's verification passed.",
+    base_red: "The CI of the base branch is failing.",
+    review_pending: "The review has not answered for this commit yet.",
+    review_error: "The review could not give an answer.",
+    blocking: "The review found something that stops the merge.",
+    floor: "It touches files or matters that a person always merges.",
+    unattended: "It is the issue of a scheduled check, and no person took part.",
+    rules_invalid: "The rules file (.claude/merge-rules.json) could not be read or is not valid.",
+    human_paths: "It touches paths a person merges (human_paths).",
+    too_large: "It exceeds the size limits of the rules.",
+    critical: "The review did not answer that it stays away from critical parts.",
+    not_single: "The review did not answer that it serves a single purpose.",
+    refused: "The forge refused the merge.",
+    forbidden: "The inbox token has no permission to merge.",
+    not_judged: "Not judged yet.",
+  },
+});
 
 /** AutoMerge is a merge the inbox service waits to make: the commit the merge was pressed on, and when. */
 export type AutoMerge = { sha: string; since: string };
@@ -201,6 +287,8 @@ export type Inbox = {
   refresh_interval_seconds?: number;
   /** The merges the inbox service waited to make and finished within the last day, oldest first. */
   auto_merge_results?: AutoMergeResult[];
+  /** The state of the merge gate, when a project is one it covers. */
+  gate_state?: GateState;
 };
 
 export type Detail = {
@@ -222,6 +310,7 @@ export type Detail = {
   change_number?: number;
   change_sha?: string;
   auto_merge?: AutoMerge;
+  gate?: Gate;
   /** The issue's own author, time and body, and all its comments, oldest first. A back end older than the thread leaves them out. */
   author?: string;
   created_at?: string | null;

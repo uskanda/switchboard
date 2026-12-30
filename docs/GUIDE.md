@@ -611,7 +611,7 @@ The web inbox (`switchboard-web`) shows the list of waiting and running issues a
 
 The work is split between two services.
 
-- `switchboard inbox serve`: holds the inbox token. Over a Unix socket (`/run/switchboard/inbox.sock`), it serves the APIs for the list, one issue, and replies, plus SSE that announces changes to the list. It caches the list for 60 seconds. Only while a page is connected over SSE does it fetch the list from the forges again and announce changes. With push notifications configured (`inbox.notify.fcm`), it fetches the list even with no page open. The interval is `inbox.refresh_interval`: 30 seconds by default, and 10 seconds at least
+- `switchboard inbox serve`: holds the inbox token. Over a Unix socket (`/run/switchboard/inbox.sock`), it serves the APIs for the list, one issue, and replies, plus SSE that announces changes to the list. It caches the list for 60 seconds. Only while a page is connected over SSE does it fetch the list from the forges again and announce changes. With push notifications configured (`inbox.notify.fcm`), it fetches the list even with no page open. It does the same while a project's `merge` is `always` or `auto`, for the merge gate to judge. The interval is `inbox.refresh_interval`: 30 seconds by default, and 10 seconds at least
 - `switchboard-web serve`: calls that API and serves the pages on a LAN address. It relays the SSE to the browser and holds no forge token
 
 While a page is visible, requests to the forges continue. Each fetch runs one search per forge, then reads the comments of the issues it found, four at a time. When the tab goes to the background, the page closes the SSE, and once no page is visible, the requests stop.
@@ -892,7 +892,7 @@ agent:
 
 ### The review run after the CI
 
-A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. The part that merges is not in this version yet. For now, `always` and `auto` start the review run described here, and a person still merges.
+A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. The part that merges is not in this version yet. For now, `always` and `auto` start the review run described here and the record of the merge gate in the next section, and a person still merges.
 
 ```yaml
 projects:
@@ -931,6 +931,128 @@ A review run takes one slot of `agent.max_parallel` and of the project's `max_pa
 ```yaml
 agent:
   review: { model: opus, effort: high }
+```
+
+### The record of the merge gate
+
+The inbox service judges the done issues of the projects whose `merge` is `always` or `auto` with the merge gate (ADR-089). In this version the gate merges nothing: it records its verdict and shows the reason in the web inbox, whether or not the project sets `merge_observe`. A person still merges. The record lets you choose the projects to entrust to the gate later.
+
+The gate judges every `inbox.refresh_interval`, also while no web page is open. It reads these from the forge with the inbox token:
+
+- The state of the PR/MR: whether it is open, the branch it targets, its head, and whether it conflicts with the base
+- The list of changed files, with the mode of each file
+- The CI of the done commit, and the CI of the head of the base branch
+- `.claude/merge-rules.json` on the base branch, for `auto` projects only
+
+The gate does not read every kind of CI. On GitHub it reads the jobs of GitHub Actions and the commit statuses, not the check runs that other apps attach. On GitLab it reads the jobs of the commit's pipelines, not those of a downstream pipeline. A CI it does not read never holds a change, even when it failed. A repository with only such CI is treated as one without CI.
+
+Of the issue's comments, the gate uses only the markers of the agent's done post and of the review note. It does not use the text of a comment, the title and description of the PR/MR, or the content of the diff.
+
+The page of one issue in the web inbox shows the project's level and the reason the gate does not merge. The merge button stays as it was. A change that meets every condition is shown as recorded only (reason `observe`).
+
+The gate gives one of these reasons, the first that applies:
+
+| Reason | Meaning |
+|---|---|
+| `stopped` | `inbox.merge_gate.enabled` is `false` |
+| `shared_inbox` | The inbox is shared: `inbox.auth` names groups |
+| `observe` | Every condition is met. The gate only records |
+| `no_change_request` | The marker of the done post names no PR/MR or no commit |
+| `edited` | The done post or the review note was edited by someone who is neither the agent nor a trusted person |
+| `instruction` | A trusted person commented after the done post |
+| `pushed` | A commit is not the agent's, or commits were added after the done post |
+| `not_open` | The PR/MR is not open |
+| `wrong_base` | The PR/MR does not target the project's `base_branch` |
+| `conflict` | It conflicts with the base branch |
+| `computing` | The forge is still computing whether it conflicts |
+| `unreadable` | The state of the PR/MR, the list of changed files, or the CI could not be read. A list that the forge cut short counts too, and so does a list with no file in it |
+| `ci_pending` | The CI of the done commit has not finished. On GitLab, a manual job that may not fail and that nobody started counts too |
+| `ci_failed` | The CI of the done commit failed. A cancelled check counts too |
+| `no_ci` | No check succeeded, and the done post has no mark that `verify_command` passed |
+| `base_red` | The CI of the head of the base branch is failing |
+| `review_pending` | The review has not answered for the done commit yet |
+| `review_error` | The review could not give an answer |
+| `blocking` | The review found something that stops the merge |
+| `floor` | The floor applies: the change touches one of the files below, or the review answered that it touches the floor of content |
+| `unattended` | The issue comes from a scheduled check, and no trusted person commented on it |
+| `rules_invalid` | The rules file could not be read or is not valid |
+| `human_paths` | The change touches a file of the rules' `human_paths` |
+| `too_large` | The change exceeds the rules' `max_lines` or `max_files` |
+| `critical` | The review did not answer that the change stays away from parts whose failure costs a lot |
+| `not_single` | The review did not answer that the change serves the single purpose of the issue |
+| `not_judged` | Not judged yet: the inbox service has just started, or the forge could not be read |
+
+A person merges the files of the floor, whatever `merge` says. Their names are compared without regard to case:
+
+- The agent's instructions and guards, at any depth: `.claude/`, `.claude-plugin/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`
+- Also at any depth: `CODEOWNERS`, `.gitattributes`
+- At the root of the repository: `.github/`, `.gitlab/`, `.gitlab-ci.yml`, `.gitmodules`
+- The paths in the project's `protected_paths_extra`, and everything under them
+- Symbolic links and submodules, when the file is one before or after the change
+- Files with a control character in their name
+
+A renamed file is checked under both its old and its new name.
+
+#### The rules file
+
+For an `auto` project, the gate reads `.claude/merge-rules.json` on the base branch, never the copy on the PR/MR's branch. A PR/MR that changes the rules touches the floor, so a person merges it. Without the file, the review's answers alone decide. For an `always` project the file is not read.
+
+```json
+{
+  "human_paths": ["migrations/**", "internal/billing"],
+  "free_paths": ["docs/**", "*.md"],
+  "max_lines": 300,
+  "max_files": 20,
+  "notes": ["A person reads every change to the billing arithmetic, however small"]
+}
+```
+
+Every key may be left out. With an unknown key, or a file that is not JSON, the gate does not merge (reason `rules_invalid`).
+
+| Key | Meaning |
+|---|---|
+| `human_paths` | A person merges a change that touches a file on these paths. Case is ignored |
+| `free_paths` | Files on these paths do not count toward the lines and the files. When every changed file is on them, the review's `critical` and `single` are not asked for |
+| `max_lines` | The most lines added and removed, in total |
+| `max_files` | The most files changed |
+| `notes` | Text for the review run. The gate does not read it |
+
+A path is matched against the whole path from the root of the repository. `**` crosses directories; `*` and `?` stay within one. A path without `*` and `?` matches that file, and everything under the directory of that name. A person merges a renamed file when either of its names is on `human_paths`; it is on `free_paths` only when both names are.
+
+#### Reading the record
+
+Each time its verdict changes, the gate adds one line to `inbox/gate-observe.jsonl` in the state directory: the time, the issue, the number of the PR/MR, the commit, the level, the verdict, and the reason. The line holds no text of the issue or the PR/MR. The audit log gets the same as `gate.hold`.
+
+`switchboard inbox gate status` shows whether the gate runs, the projects it covers, and how many verdicts it recorded. It reads the configuration and the state directory only.
+
+```console
+$ switchboard inbox gate status
+gate: on, recording only (this version of switchboard merges nothing by itself)
+  as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
+projects:
+  gh:you/app  auto  merge_observe
+records: 14 verdict(s) of 9 commit(s) in /home/you/.local/state/switchboard/inbox/gate-observe.jsonl
+```
+
+`switchboard inbox gate report` sets the record beside what became of each PR/MR, one line for each commit. A commit the gate judged `merge` at any time is listed as `merge`; any other commit is listed with its last verdict. It reads the state of the PR/MR now from the forge, with the inbox token. `--json` writes the same rows as JSON.
+
+```console
+$ switchboard inbox gate report
+ISSUE          CHANGE  COMMIT   LEVEL  VERDICT            SINCE
+gh:you/app#50  #51     1f3c9ab  auto   merge              merged as judged
+gh:you/app#52  #53     77e01d2  auto   hold: human_paths  merged as judged
+gh:you/app#54  #55     c90b3f0  auto   merge              merged after more commits
+
+gh:you/app: 3 commits judged; the gate would have merged 2 (1 merged as judged, 1 merged after more commits) and held 1
+```
+
+`SINCE` is what became of the PR/MR. `merged as judged` means a person merged that very commit; `merged after more commits` means commits were added first. A change the gate judged `merge` that then got more commits, or was closed without a merge, is one the gate would have merged too early. Count those before you entrust a project to the gate.
+
+With `inbox.merge_gate.enabled` set to `false`, the gate neither judges nor records. The setting takes effect when the inbox service restarts. It does not run either in an inbox shared with groups (`inbox.auth` names groups).
+
+```yaml
+inbox:
+  merge_gate: { enabled: false }
 ```
 
 ### Usage limits and quotas
