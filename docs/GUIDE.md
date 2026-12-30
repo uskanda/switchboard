@@ -901,7 +901,7 @@ projects:
     merge: auto        # always, auto, or never (the default)
 ```
 
-In a project with `always` or `auto`, the agent starts one review run for each done commit of its own, once the CI of that commit has ended without a failure. In a repository without CI, the run starts when the agent stops waiting for one, 10 minutes after the push. The review run is a run of its own: a new session that is not shown what the run that made the change wrote about it. It gets the issue, the comments of trusted people, the base branch, and the commit. With `auto`, it also gets the `notes` of `.claude/merge-rules.json` on the base branch, never those of the PR's branch.
+In a project with `always` or `auto`, the agent starts one review run for each done commit of its own, once the CI of that commit has ended without a failure. In a repository without CI, the run starts when the agent stops waiting for one, 10 minutes after the push. The review run is a run of its own: a new session that is not shown what the run that made the change wrote about it. It gets the issue, the comments of trusted people, the base branch, and the commit. When the base branch has `.claude/merge-rules.json`, it also gets the `notes` of that file, never those of the PR's branch. A project at `always` gets them too, because the gate judges by the review's answer once it has lowered the level to `auto`.
 
 The review run only reads. Its tools are `Bash`, `Read`, `Glob`, and `Grep`, and it may read files and the git history. It gets no web access, and none of the permissions you added with `allow_tools_extra` or from the web inbox (ADR-090). It reads the commit in a worktree of its own (`review-<issue number>`), which the agent makes for each review and removes afterwards. Files that an earlier run left uncommitted in the issue's worktree are not there. If the review run writes anything in its worktree, the agent drops its answer.
 
@@ -1126,7 +1126,9 @@ The gate reads a base branch every 10 minutes, so a revert can take about 10 min
 - In a GitLab project, a commit whose message has `This reverts merge request !<number>`, which is what GitLab's revert button writes
 - In a GitHub project, a merge commit that starts with `Merge pull request #<number> from <owner>/revert-<number>-<branch>`. This is what reaches the base branch when the pull request that GitHub's revert button opened is merged with a merge commit
 
-A revert a person worded another way is not counted. On GitHub, a revert pull request merged by squash or rebase may not be counted either: the commit that reaches the base branch does not name the original pull request. In that case stop the gate with `switchboard inbox gate stop`, or lower `merge` in the config yourself. V78 in `docs/ROADMAP.md` has what the forges write.
+A revert a person worded another way is not counted. On GitHub, a revert pull request merged by squash or rebase may not be counted either: the commit that reaches the base branch does not name the original pull request. A merge commit whose message was changed from GitHub's default form is not counted either. In that case stop the gate with `switchboard inbox gate stop`, or lower `merge` in the config yourself. V78 in `docs/ROADMAP.md` has what the forges write.
+
+The gate reads the number of the PR/MR from the words of a commit message alone. A commit brought in from another repository that names a revert of the same number lowers the level, and so does the merge of a branch a person named `revert-<number>-...`. When a lowering has no cause you know of, read the commit named in the audit log, then put the level back with `switchboard inbox gate restore`.
 
 #### Reading the record
 
