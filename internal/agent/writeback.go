@@ -34,7 +34,11 @@ type outcome struct {
 	Align   bool   `json:"align,omitempty"` // for plan-questions: the round only aligns, so the approval may be skipped after it
 	SHA     string `json:"sha,omitempty"`   // for done: the commit pushed, whose CI is watched
 	CR      int    `json:"cr,omitempty"`    // for done: the number of the change request
-	Fix     string `json:"fix,omitempty"`   // for done of a fix run: what it fixed (marker.CI, marker.Push or marker.Conflict)
+	Fix     string `json:"fix,omitempty"`   // for done of a fix run: what it fixed (marker.CI, marker.Push, marker.Conflict or marker.Review)
+	// For done: Verified says that the run ran the project's verify command on the commit and it passed; Origin is
+	// marker.OriginOutside for a commit pushed from outside switchboard. The merge gate reads both (ADR-089).
+	Verified bool   `json:"verified,omitempty"`
+	Origin   string `json:"origin,omitempty"`
 	// For done: the images kept in the run directory's screenshots/ to attach, the files left out, and why the
 	// images could not be collected (ADR-051).
 	Shots      []string            `json:"shots,omitempty"`
@@ -163,7 +167,10 @@ func (a *Agent) writeOut(ctx context.Context, ref forge.IssueRef, o *outcome, se
 		posting := body
 		m := marker.Marker{Host: a.Config.Host.Name, Session: o.Session, Run: o.Run, State: o.State, Reason: o.Reason, Ack: o.Ack, At: time.Now(), Q: o.Q, Align: o.Align, SHA: o.SHA, CR: o.CR, Until: o.Until}
 		if o.State == marker.Done {
-			m.Fix = o.Fix
+			m.Fix, m.Origin = o.Fix, o.Origin
+			if o.Verified {
+				m.Verify = marker.VerifyPassed
+			}
 		}
 		body += "\n\n" + m.Format() + "\n"
 		a.checkComment(ref, o.Run, "comment.md", body)

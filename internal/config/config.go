@@ -135,6 +135,8 @@ type Agent struct {
 	Effort string   `yaml:"effort"`
 	Plan   RunModel `yaml:"plan"`
 	Fix    RunModel `yaml:"fix"`
+	// Review overrides them for the review runs, which read a done commit for the merge gate (ADR-089).
+	Review RunModel `yaml:"review"`
 	// Browser is the Chrome or Chromium switchboard shot runs (~/ expanded); empty looks for one on PATH. A plan run
 	// is told about images only when a browser is found (ADR-069).
 	Browser string `yaml:"browser"`
@@ -167,7 +169,8 @@ type RunKind int
 const (
 	ImplementRun RunKind = iota // a direct run, or the implementation after an approved plan
 	PlanRun
-	FixRun // fixes a CI failure, a rejected push or a conflict with the base
+	FixRun    // fixes a CI failure, a rejected push, a conflict with the base, or what a review run found
+	ReviewRun // reads a done commit for the merge gate, and changes nothing (ADR-089)
 )
 
 // ModelFor is the model and the effort level of a run of kind: its override, filled from the defaults.
@@ -178,6 +181,8 @@ func (a Agent) ModelFor(kind RunKind) RunModel {
 		m = a.Plan
 	case FixRun:
 		m = a.Fix
+	case ReviewRun:
+		m = a.Review
 	}
 	if m.Model == "" {
 		m.Model = a.Model
@@ -259,6 +264,31 @@ type Inbox struct {
 	Notify          InboxNotify   `yaml:"notify"`
 	// Auth, when set, makes the web inbox ask for a GitLab login (issue #15).
 	Auth *InboxAuth `yaml:"auth"`
+	// MergeGate holds the switch and the daily cap of the merge gate, for every project (ADR-089).
+	MergeGate MergeGate `yaml:"merge_gate"`
+}
+
+// MergeGate is inbox.merge_gate: what holds for the merge gate of every project. Which projects the gate merges in
+// is set per project (projects[].merge), never here.
+type MergeGate struct {
+	// Enabled, when false, keeps the gate from merging in any project; nil means on.
+	Enabled *bool `yaml:"enabled"`
+	// MaxPerDay caps the merges the gate makes in one project within 24 hours; nil means DefaultMergesPerDay.
+	MaxPerDay *int `yaml:"max_per_day"`
+}
+
+// DefaultMergesPerDay is inbox.merge_gate.max_per_day when unset.
+const DefaultMergesPerDay = 10
+
+// On reports whether the gate may merge at all.
+func (g MergeGate) On() bool { return g.Enabled == nil || *g.Enabled }
+
+// PerDay is how many merges the gate may make in one project within 24 hours.
+func (g MergeGate) PerDay() int {
+	if g.MaxPerDay == nil {
+		return DefaultMergesPerDay
+	}
+	return *g.MaxPerDay
 }
 
 // InboxAuth is the GitLab OpenID Connect application the inbox service logs people in with, and who may log in:
@@ -326,11 +356,51 @@ type Project struct {
 	// Icon is the project's icon in the web inbox, in place of the forge's avatar: an https:// URL of an image, the
 	// path of an image file (~/ is expanded), or one emoji. IconKind tells which.
 	Icon string `yaml:"icon"`
+	// Merge is who merges the done change requests of this project: MergeAlways, MergeAuto or MergeNever; a project
+	// without the key has "", which is never. No key sets it for every project (ADR-089).
+	Merge Merge `yaml:"merge"`
+	// MergeObserve makes the merge gate only record what it would do in this project. It does nothing where Merge is
+	// never.
+	MergeObserve bool `yaml:"merge_observe"`
 
 	Forge string `yaml:"-"`
 	Owner string `yaml:"-"`
 	Repo  string `yaml:"-"`
 }
+
+// Merge is a project's merge: who merges its done change requests.
+type Merge string
+
+// The values of merge.
+const (
+	MergeAlways Merge = "always" // the gate merges what passes its checks
+	MergeAuto   Merge = "auto"   // the gate merges only what also passes the project's rules and the review run's view
+	MergeNever  Merge = "never"  // a person merges
+)
+
+// UnmarshalYAML reads always, auto or never. Anything else is an error that names the line, to which the loader adds
+// the key (projects[2].merge).
+func (m *Merge) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!str" {
+		switch v := Merge(n.Value); v {
+		case MergeAlways, MergeAuto, MergeNever:
+			*m = v
+			return nil
+		}
+	}
+	return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: merge must be always, auto or never, not %q", n.Line, n.Value)}}
+}
+
+// MergeLevel is the project's merge, with never for a project that does not set it.
+func (p Project) MergeLevel() Merge {
+	if p.Merge == "" {
+		return MergeNever
+	}
+	return p.Merge
+}
+
+// Reviewed reports whether a review run reads the done commits of the project: its merge is always or auto.
+func (p Project) Reviewed() bool { return p.Merge == MergeAlways || p.Merge == MergeAuto }
 
 // PlanFirst is a project's plan_first: how its ready label starts. The booleans of earlier versions are read as
 // always (true) and never (false); a project without the key has "", which is never.
@@ -648,6 +718,9 @@ func (c *Config) validate() error {
 	if c.Inbox.IdleInterval < c.Inbox.RefreshInterval {
 		errs = append(errs, fmt.Errorf("inbox.idle_interval must not be shorter than inbox.refresh_interval (%v), got %v", c.Inbox.RefreshInterval, c.Inbox.IdleInterval))
 	}
+	if n := c.Inbox.MergeGate.MaxPerDay; n != nil && *n < 1 {
+		errs = append(errs, fmt.Errorf("inbox.merge_gate.max_per_day must be at least 1, got %d", *n))
+	}
 	if r := c.Inbox.ProjectRoot; r != "" && !filepath.IsAbs(r) {
 		errs = append(errs, fmt.Errorf("inbox.project_root must be an absolute path or start with ~/, got %q", r))
 	}
@@ -695,6 +768,7 @@ func (c *Config) validate() error {
 	}
 	for _, f := range []struct{ key, effort string }{
 		{"agent.effort", c.Agent.Effort}, {"agent.plan.effort", c.Agent.Plan.Effort}, {"agent.fix.effort", c.Agent.Fix.Effort},
+		{"agent.review.effort", c.Agent.Review.Effort},
 	} {
 		if key, e := f.key, f.effort; e != "" && !slices.Contains(claudecode.Efforts, e) {
 			errs = append(errs, fmt.Errorf("%s must be one of %s, got %q", key, strings.Join(claudecode.Efforts, ", "), e))

@@ -74,6 +74,20 @@ type texts struct {
 	// title and the first line of the skip comment of the plan run after it.
 	planAlignTitle, planAlign, planAlignedTitle, planAligned string
 
+	// The note of a review run (ADR-089): its title and the title of one that gave no answer (the commit, in
+	// backquotes), the line under the title, the heading of the findings, the line when there are none, the line for
+	// the findings left out (count), the heading of the answers, the three answers (yes, no or unsure, in words), and
+	// the heading of the summary.
+	reviewTitle, reviewErrorTitle, reviewLead, reviewFindings, reviewNone, reviewMore string
+	reviewAnswers, reviewFloor, reviewCritical, reviewSingle, reviewSummary           string
+	reviewYes, reviewNo, reviewUnsure                                                 string
+	// Why a review run gave no answer: the Claude Code configuration of the commit differs (the files), the run
+	// changed its worktree, the rules on the base branch cannot be read (the file, the cause).
+	reviewConfig, reviewChanged, reviewRules string
+	// The claim of a fix run of what a review found (attempt, limit), and the wait when the review still finds
+	// something past the fix limit: the title and the lead, as for the CI.
+	fixReview, reviewWaitTitle, reviewFailed, reviewNoFixes, reviewUnchanged string
+
 	// The progress comment of a run: its heading, the separators of a line, and a line withheld for a secret.
 	progressTitle, toolSep, purposeSep, noTools, progressWithheld string
 	hours, minutes                                                string // elapsed-time formats
@@ -180,6 +194,29 @@ var english = texts{
 	ciAttempt:  "Fix %d",
 	ciLog:      "End of the log of %s",
 	ciReply:    "Reply to this issue to run the agent again; the count of automatic fixes then starts over.",
+
+	reviewTitle:      "Review of commit %s",
+	reviewErrorTitle: "The review of commit %s gave no answer",
+	reviewLead:       "A review run read the change after its CI passed: a run of its own that only reads, apart from the run that made the change.",
+	reviewFindings:   "Findings that stop a merge",
+	reviewNone:       "The review found nothing that stops a merge.",
+	reviewMore:       "…and %d more.",
+	reviewAnswers:    "Answers",
+	reviewFloor:      "Touches sign-in, permissions, billing, who can see or reach something, the secrets of the CI, or stored data in a way that cannot be undone: %s",
+	reviewCritical:   "Touches a part of the project that does much harm when it breaks: %s",
+	reviewSingle:     "Serves the one purpose of the issue: %s",
+	reviewSummary:    "Summary",
+	reviewYes:        "yes",
+	reviewNo:         "no",
+	reviewUnsure:     "unsure",
+	reviewConfig:     "The Claude Code configuration of the commit differs from the base branch, so the review run was not started: %s.",
+	reviewChanged:    "The review run changed its worktree, although a review changes nothing. The changes were discarded, and its answer with them.",
+	reviewRules:      "The rules on the base branch (%s) cannot be read, so the review run was not started: %s.",
+	fixReview:        "The review found something that stops a merge, so the agent fixes it (%d/%d).",
+	reviewWaitTitle:  "The review still finds problems",
+	reviewFailed:     "The review of %s found something that stops a merge again after %d automatic fix run(s); the limit is %d.",
+	reviewNoFixes:    "The review of %s found something that stops a merge. Automatic fixes are off (agent.max_fix_attempts is 0).",
+	reviewUnchanged:  "The fix run for the review of %s left the commit as it was, so what the review found still stands. The same commit is not reviewed again.",
 
 	conflictTitle:   "The change request still conflicts with the base branch",
 	conflictFailed:  "%s still conflicts with the base branch after %d automatic fix run(s); the limit is %d.",
@@ -317,6 +354,29 @@ var japanese = texts{
 	ciAttempt:  "%d回目",
 	ciLog:      "%sのログの末尾",
 	ciReply:    "このissueに返信すると、エージェントが再び実行します。自動で直す回数は数え直します。",
+
+	reviewTitle:      "判定役の答え（コミット%s）",
+	reviewErrorTitle: "判定役は答えを出せませんでした（コミット%s）",
+	reviewLead:       "判定役は、CIが通ったあとに変更を読む実行です。変更を書いた実行とは別の実行で、読むだけです。",
+	reviewFindings:   "マージを止める指摘",
+	reviewNone:       "マージを止める指摘は、ありませんでした。",
+	reviewMore:       "ほかに%d件あります。",
+	reviewAnswers:    "答え",
+	reviewFloor:      "認証、権限、課金、公開範囲、CIの秘密、元に戻せないデータの変更に触れる：%s",
+	reviewCritical:   "壊れたときの影響が大きい部分に触れる：%s",
+	reviewSingle:     "issueの1つの目的だけに沿っている：%s",
+	reviewSummary:    "要約",
+	reviewYes:        "はい",
+	reviewNo:         "いいえ",
+	reviewUnsure:     "分からない",
+	reviewConfig:     "コミットのClaude Codeの設定が基準ブランチと異なるため、判定役を起動しませんでした：%s。",
+	reviewChanged:    "何も変えないはずの判定役が、自分のworktreeを変えました。その変更と、その答えを捨てました。",
+	reviewRules:      "基準ブランチのルール（%s）を読めないため、判定役を起動しませんでした：%s。",
+	fixReview:        "判定役がマージを止める指摘を出したので、直します（%d/%d）。",
+	reviewWaitTitle:  "判定役の指摘が残っています",
+	reviewFailed:     "%sは、%d回自動で直した後も、判定役がマージを止める指摘を出しました。上限は%d回です。",
+	reviewNoFixes:    "%sに、判定役がマージを止める指摘を出しました。自動で直す設定は切ってあります（agent.max_fix_attemptsが0）。",
+	reviewUnchanged:  "%sの判定役の指摘を直す実行は、コミットを変えませんでした。判定役の指摘は残っています。同じコミットは、もう一度は判定しません。",
 
 	conflictTitle:   "baseとの衝突が残っています",
 	conflictFailed:  "%sは、%d回自動で直した後もbaseと衝突しています。上限は%d回です。",

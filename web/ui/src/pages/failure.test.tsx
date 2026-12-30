@@ -48,6 +48,16 @@ describe("waits on a failure after the work", () => {
     expect(screen.queryByRole("button", { name: /承認する/ })).toBeNull();
   });
 
+  it("say that a reply runs the agent again and counts the fixes over (review)", async () => {
+    answer({ "GET /api/issue?ref=gh%3Ao%2Fr%2312": detail("review") });
+    at("/issue/gh%3Ao%2Fr%2312");
+    expect(await screen.findByText(/判定役の指摘が/)).toHaveTextContent("返答すると");
+    expect(screen.getByText("review")).toBeInTheDocument();
+    expect(screen.getByText("判定役の指摘")).toBeInTheDocument();
+    expect(isFailure("review")).toBe(true);
+    expect(screen.queryByRole("button", { name: "再実行する" })).toBeNull();
+  });
+
   it("say how to run the fix again and that it counts the fixes over (conflict)", async () => {
     answer({ "GET /api/issue?ref=gh%3Ao%2Fr%2312": detail("conflict") });
     at("/issue/gh%3Ao%2Fr%2312");

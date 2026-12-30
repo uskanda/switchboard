@@ -128,8 +128,12 @@ type Agent struct {
 	checks     map[checkKey]*activeCheck
 	checkWaits map[checkKey]time.Time
 	checkErrs  map[checkKey]string
-	limits     map[string]time.Time // by limitKey: when the forge takes reads again after a rate limit (ADR-072)
-	wg         sync.WaitGroup
+	// reviews are the review runs that go on now, by the issue whose done commit each reads (ADR-089). A review run
+	// takes a slot and holds its issue's lock, as a run does; it is no run of the issue: it claims nothing, changes no
+	// label and leaves no record.
+	reviews map[forge.IssueRef]*activeReview
+	limits  map[string]time.Time // by limitKey: when the forge takes reads again after a rate limit (ADR-072)
+	wg      sync.WaitGroup
 
 	pollMu     sync.Mutex // one poll or relay refresh at a time
 	rmu        sync.Mutex
@@ -261,6 +265,7 @@ func (a *Agent) Start(ctx context.Context) error {
 	a.badGrants = map[string]bool{}
 	a.resumes = map[forge.IssueRef]bool{}
 	a.checks = map[checkKey]*activeCheck{}
+	a.reviews = map[forge.IssueRef]*activeReview{}
 	a.checkWaits = map[checkKey]time.Time{}
 	a.checkErrs = map[checkKey]string{}
 	a.limits = map[string]time.Time{}
@@ -577,6 +582,7 @@ func (a *Agent) evaluateOnce(ctx context.Context, p config.Project, s forge.Issu
 	st := labels.StateOf(s.Labels, n)
 	if s.State != "open" || st != n.Done {
 		a.unwatch(s.Ref, "the issue is no longer done")
+		a.stopReview(s.Ref, "the issue is no longer done")
 	}
 	if a.isActive(s.Ref) {
 		if s.State == "open" && st == n.Running {
@@ -834,6 +840,20 @@ func (a *Agent) launch(ctx context.Context, pl *plan) error {
 		a.mu.Unlock()
 		return nil
 	}
+	if rv := a.reviews[ref]; rv != nil {
+		// The run takes the place of the review run of the issue's done commit, whose answer would be dropped once the
+		// issue has moved on (ADR-089). The review run holds the issue's lock until it has stopped; its end considers
+		// the issue again.
+		first := !rv.superseded
+		rv.superseded = true
+		a.mu.Unlock()
+		if first {
+			a.logf("%s: stopping review run %s: a run of the issue is to start", ref, rv.run)
+			a.Audit.Log("review.cancel", map[string]any{"issue": ref.String(), "run": rv.run, "reason": "a run of the issue is to start"})
+		}
+		rv.cancel()
+		return fmt.Errorf("%w: the review run of the issue is stopping", state.ErrLocked)
+	}
 	if ok, limitKind, value := a.hasSlot(ref, limit); !ok {
 		if pl.fix != nil && pl.fix.requeue == 0 {
 			a.mu.Unlock()
@@ -975,10 +995,12 @@ func (a *Agent) queueOrder() []forge.IssueRef {
 	return refs
 }
 
-// drain starts the fix runs that wait for a slot (startFixes), then queued issues while slots are free, in
-// queueOrder. An issue whose project is at its limit stays queued and does not hold up the issues of other projects.
+// drain starts the fix runs that wait for a slot (startFixes), then the review runs that do (startReviews), then
+// queued issues while slots are free, in queueOrder. An issue whose project is at its limit stays queued and does not
+// hold up the issues of other projects.
 func (a *Agent) drain(ctx context.Context) {
 	a.startFixes(ctx)
+	a.startReviews(ctx) // a review finishes work already done, so it goes before a new issue (ADR-089)
 	a.mu.Lock()
 	refs := a.queueOrder()
 	a.mu.Unlock()
@@ -1071,14 +1093,18 @@ func (a *Agent) hasSlot(ref forge.IssueRef, limit int) (bool, string, int) {
 	for _, c := range a.checks {
 		count(c.ref)
 	}
+	for r := range a.reviews {
+		count(r)
+	}
 	if n >= limit {
 		return false, marker.QueuedProject, limit
 	}
 	return true, "", 0
 }
 
-// slotsTaken is how many slots of the host are taken, by runs and by scheduled checks. Call it with mu held.
-func (a *Agent) slotsTaken() int { return len(a.active) + len(a.checks) }
+// slotsTaken is how many slots of the host are taken, by runs, by scheduled checks and by review runs. Call it with
+// mu held.
+func (a *Agent) slotsTaken() int { return len(a.active) + len(a.checks) + len(a.reviews) }
 
 // projectLimit is the limit of ref's project as configured now, or 0 when it has none. Projects are read under pmu,
 // which is never taken with mu held.
@@ -1096,7 +1122,7 @@ func (a *Agent) cleanClosed(ctx context.Context) {
 	a.mu.Lock()
 	var refs []forge.IssueRef
 	for ref := range a.closed {
-		if a.active[ref] == nil {
+		if a.active[ref] == nil && a.reviews[ref] == nil {
 			refs = append(refs, ref)
 		}
 	}
@@ -1113,7 +1139,8 @@ func (a *Agent) cleanClosed(ctx context.Context) {
 // cleanUp removes the worktree and the local issue branch of a closed issue that is not running. A worktree with
 // uncommitted changes stays, and the log says so. The remote branch is never touched.
 func (a *Agent) cleanUp(ctx context.Context, p config.Project, ref forge.IssueRef) {
-	if a.isActive(ref) {
+	if a.isActive(ref) || a.reviewing(ref) {
+		// A review run that still goes on was told to stop when the issue was found closed.
 		a.mu.Lock()
 		a.closed[ref] = true
 		a.mu.Unlock()
@@ -1122,6 +1149,11 @@ func (a *Agent) cleanUp(ctx context.Context, p config.Project, ref forge.IssueRe
 	a.mu.Lock()
 	delete(a.closed, ref)
 	a.mu.Unlock()
+	rsp := a.spaceOf(p, ref)
+	rsp.Review = true
+	if err := rsp.RemoveReview(ctx); err != nil {
+		a.logf("%s: remove the worktree a review run left, %s: %v", ref, rsp.Dir(), err)
+	}
 	sp := a.spaceOf(p, ref)
 	removed, err := sp.Remove(ctx)
 	switch {

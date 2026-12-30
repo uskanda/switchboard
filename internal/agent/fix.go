@@ -17,8 +17,8 @@ import (
 
 // fixInfo is what a fix run fixes: why it runs, the report claude reads, and what its claim names.
 type fixInfo struct {
-	cause   string // prompt.FixCI, prompt.FixPush or prompt.FixConflict
-	report  string // the failure report, fenced in the prompt; redacted
+	cause   string // prompt.FixCI, prompt.FixPush, prompt.FixConflict or prompt.FixReview
+	report  string // the failure report, fenced in the prompt; redacted. A review fix has none: its plan holds the review note
 	checks  string // for a CI fix: the failed checks, as the claim names them
 	attempt int    // the run's number among the fix runs since the last reset, from 1
 	// requeue, for a conflict fix taken up from the queue after the fixes ran out, is its round, from 1; its claim
@@ -124,6 +124,8 @@ func (a *Agent) claimText(pl *plan) string {
 			s += "\n\n" + fmt.Sprintf(a.msg.fixPush, f.attempt, limit)
 		case prompt.FixConflict:
 			s += "\n\n" + fmt.Sprintf(a.msg.fixConflict, f.attempt, limit)
+		case prompt.FixReview:
+			s += "\n\n" + fmt.Sprintf(a.msg.fixReview, f.attempt, limit)
 		default:
 			s += "\n\n" + fmt.Sprintf(a.msg.fixCI, f.attempt, limit, f.checks)
 		}

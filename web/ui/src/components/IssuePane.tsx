@@ -56,6 +56,7 @@ const messages = defineMessages({
     errorHint:
       "エージェントの実行が失敗しました。同じ作業をやり直すなら「再実行する」を押してください。直し方を伝えるなら、返答の欄に書いて「返答を送る」を押してください。",
     ciHint: "返答するとエージェントが実行を再開し、CIの失敗を自動で直す回数を数え直します。",
+    reviewHint: "判定役の指摘が、自動で直す回数の上限を超えて残りました。返答するとエージェントが実行を再開し、自動で直す回数を数え直します。",
     conflictHint:
       "baseとの衝突を自動で直せませんでした。もう一度直させるなら「再実行する」を押してください。直し方を伝えるなら、返答の欄に書いて「返答を送る」を押してください。どちらでも、自動で直す回数を数え直します。",
     pushHint: "pushが拒否されました。返答する前に、エージェントのトークンかリモートの設定（ブランチの保護など）を確かめてください。",
@@ -110,6 +111,7 @@ const messages = defineMessages({
     errorHint:
       'The agent\'s run failed. To do the same work again, press "Run again". To say how to fix it, write it in the reply field and press "Send reply".',
     ciHint: "A reply resumes the agent's run and resets the count of automatic CI fixes.",
+    reviewHint: "The review still found problems past the limit of automatic fixes. A reply resumes the agent's run and resets the count of automatic fixes.",
     conflictHint:
       'The conflict with the base branch could not be fixed automatically. To have the agent try again, press "Run again". To say how to fix it, write it in the reply field and press "Send reply". Either one resets the count of automatic fixes.',
     pushHint: "The push was rejected. Before replying, check the agent's token or the remote's settings, such as branch protection.",
@@ -173,8 +175,8 @@ function failureText(lang: Lang, f: Failure): string {
 /**
  * PlanHint says how to answer a wait of the plan stage: the approval word approves a plan, and questions are answered
  * by choosing (answerable) or in words. It never offers the approval word for questions: after a plan, it would
- * approve that plan. For a CI that failed past the fix limit and a refused push, it says what a reply does and what
- * to check first. For a failed run (error) and a conflict past the fix limit (conflict), it offers running again in one
+ * approve that plan. For a CI that failed past the fix limit, a review that still finds problems past it and a refused
+ * push, it says what a reply does and what to check first. For a failed run (error) and a conflict past the fix limit (conflict), it offers running again in one
  * click, or a reply that says how to fix it; for a conflict, either counts the fixes over.
  */
 function PlanHint({ reason, word, answerable }: { reason: string; word: string; answerable: boolean }) {
@@ -185,6 +187,7 @@ function PlanHint({ reason, word, answerable }: { reason: string; word: string; 
     "plan-questions": answerable ? t.questionsHint : t.questionsInWordsHint,
     error: t.errorHint,
     ci: t.ciHint,
+    review: t.reviewHint,
     conflict: t.conflictHint,
     push: t.pushHint,
   };

@@ -61,7 +61,7 @@ const (
 )
 
 // AutoMergeResult is a merge the inbox service waited to make and finished: merged, or cancelled for Reason (closed,
-// waiting, instruction, not_fix, changed, change_closed, pushed, forbidden, or user for a cancel). Number is the
+// waiting, instruction, not_fix, review_fix, changed, change_closed, pushed, forbidden, or user for a cancel). Number is the
 // change request, At when it finished.
 type AutoMergeResult struct {
 	Ref     string    `json:"ref"`

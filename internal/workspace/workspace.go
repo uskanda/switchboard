@@ -33,7 +33,7 @@ func (s *Space) lockClone() func() {
 	return mu.Unlock
 }
 
-// Space is the worktree of one issue, or of one scheduled check.
+// Space is the worktree of one issue, of the review of one issue, or of one scheduled check.
 type Space struct {
 	Repo   string // the local clone of the project
 	Root   string // the directory under which this project's worktrees live
@@ -42,7 +42,9 @@ type Space struct {
 	Branch string // the issue branch; switchboard/issue-<n> when empty
 	// Check, when set, names the scheduled check the worktree is for; Number and Branch are then unused.
 	Check string
-	Env   []string
+	// Review says that the worktree is the one a review run reads the issue's done commit in (PrepareReview).
+	Review bool
+	Env    []string
 	// Token, when set, is offered to git push through GIT_ASKPASS for https remotes. It never reaches claude.
 	Token string
 	// TokenUser is the user name offered with Token: x-access-token (GitHub) when empty, oauth2 for GitLab.
@@ -53,6 +55,9 @@ type Space struct {
 func (s *Space) Dir() string {
 	if s.Check != "" {
 		return filepath.Join(s.Root, "check-"+s.Check)
+	}
+	if s.Review {
+		return filepath.Join(s.Root, fmt.Sprintf("review-%d", s.Number))
 	}
 	return filepath.Join(s.Root, fmt.Sprintf("issue-%d", s.Number))
 }
@@ -476,6 +481,31 @@ func (s *Space) Remove(ctx context.Context) (bool, error) {
 // Head returns the commit the worktree is on.
 func (s *Space) Head(ctx context.Context) (string, error) {
 	return s.git(ctx, s.Dir(), nil, "rev-parse", "HEAD")
+}
+
+// BaseFile returns the content of the file path (from the repository's root) at the base branch as last fetched, and
+// whether the base branch has that file. It reads the clone's origin/<base>, never the worktree: what an issue branch
+// changed, added or left uncommitted does not show.
+func (s *Space) BaseFile(ctx context.Context, path string) ([]byte, bool, error) {
+	spec := s.base() + ":" + path
+	kind, err := s.git(ctx, s.Repo, nil, "cat-file", "-t", spec)
+	if err != nil {
+		if _, rerr := s.git(ctx, s.Repo, nil, "rev-parse", "-q", "--verify", s.base()+"^{commit}"); rerr != nil {
+			return nil, false, rerr // the base branch itself cannot be read
+		}
+		return nil, false, nil
+	}
+	if kind != "blob" {
+		return nil, false, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", spec)
+	cmd.Dir = s.Repo
+	cmd.Env = append([]string(nil), s.Env...)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, false, fmt.Errorf("git cat-file blob %s: %w", spec, err)
+	}
+	return out, true, nil
 }
 
 // Restore puts the worktree back on head with no changes and no untracked files, and reports whether there was

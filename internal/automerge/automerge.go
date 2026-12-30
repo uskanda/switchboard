@@ -51,6 +51,7 @@ const (
 	ReasonWaiting      = "waiting"       // the issue waits for a person, such as after the fixes ran out
 	ReasonInstruction  = "instruction"   // a person commented, or a run that is not a fix run started
 	ReasonNotFix       = "not_fix"       // a newer done post is not a fix run's
+	ReasonReviewFix    = "review_fix"    // a newer done post is of a fix run of what a review found (ADR-089)
 	ReasonChanged      = "changed"       // the done post names another change request, or none
 	ReasonChangeClosed = "change_closed" // the change request was closed or merged
 	ReasonPushed       = "pushed"        // the change request's head is not the agent's commit

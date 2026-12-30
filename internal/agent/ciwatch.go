@@ -48,6 +48,16 @@ type watch struct {
 	// the watch, as a person's push did before.
 	adoptFrom string
 	adoptDone *outcome
+	// outside is set when the done of sha is that of a commit pushed from outside switchboard (origin=outside): such
+	// a commit is not reviewed (ADR-089).
+	outside bool
+	// review is set from the end of the CI stage of a commit to review until its review is settled (ADR-089): the
+	// review run waits for a slot, goes on, or left a note to act on. reviewSince is when it began. reviewNote is the
+	// note of a review run that ended, with its marker, kept until it is posted, so that a failed post costs no
+	// second run.
+	review      bool
+	reviewSince time.Time
+	reviewNote  string
 }
 
 const (
@@ -96,8 +106,10 @@ func (a *Agent) unwatch(ref forge.IssueRef, why string) {
 }
 
 // ciOver ends the CI stage of the watch of ref, for why: the change request is still watched for conflicts. A commit
-// pushed from outside switchboard gets its done post then (ADR-078).
-func (a *Agent) ciOver(ctx context.Context, ref forge.IssueRef, w *watch, why string) {
+// pushed from outside switchboard gets its done post then (ADR-078). passed says that the CI of the commit ended
+// without a failure, or that the repository has none: then the agent's own commit is reviewed, in a project the gate
+// may merge (ADR-089). A CI that did not end in time is not passed.
+func (a *Agent) ciOver(ctx context.Context, ref forge.IssueRef, w *watch, why string, passed bool) {
 	a.mu.Lock()
 	w.conflictsOnly = true
 	w.checked = a.now()
@@ -107,15 +119,18 @@ func (a *Agent) ciOver(ctx context.Context, ref forge.IssueRef, w *watch, why st
 	if w.adoptFrom != "" && w.adoptDone == nil {
 		a.adoptOver(ctx, ref, w)
 	}
+	if passed {
+		a.reviewAfterCI(ctx, ref, w)
+	}
 }
 
-// watching reports whether the CI of some issue is watched. A watch for conflicts alone does not count: it is read
-// every reconcile_interval.
+// watching reports whether the CI of some issue is watched, or its review is not settled yet. A watch for conflicts
+// alone does not count: it is read every reconcile_interval.
 func (a *Agent) watching() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, w := range a.watches {
-		if !w.conflictsOnly || w.baseWait {
+		if !w.conflictsOnly || w.baseWait || w.review {
 			return true
 		}
 	}
@@ -181,13 +196,12 @@ func (a *Agent) findWatch(ctx context.Context, p config.Project, s forge.IssueSu
 	}
 	if last != nil && last.State == marker.Done && last.SHA != "" && last.CR != 0 {
 		a.startWatch(p, s.Ref, last.SHA, last.CR, last.At)
-		if noted {
-			a.mu.Lock()
-			if w := a.watches[s.Ref]; w != nil {
-				w.baseNoted = true
-			}
-			a.mu.Unlock()
+		a.mu.Lock()
+		if w := a.watches[s.Ref]; w != nil {
+			w.baseNoted = noted
+			w.outside = last.Origin == marker.OriginOutside
 		}
+		a.mu.Unlock()
 		return
 	}
 	a.mu.Lock()
@@ -208,7 +222,7 @@ func (a *Agent) checkWatches(ctx context.Context) {
 	a.mu.Lock()
 	refs := make([]forge.IssueRef, 0, len(a.watches))
 	for ref := range a.watches {
-		if a.active[ref] == nil {
+		if a.active[ref] == nil && a.reviews[ref] == nil { // the end of a review run reads its issue itself
 			refs = append(refs, ref)
 		}
 	}
@@ -243,7 +257,7 @@ func (a *Agent) startFixes(ctx context.Context) {
 	a.mu.Lock()
 	var waits []fixWait
 	for ref, w := range a.watches {
-		if w.fixWaiting != "" && a.active[ref] == nil {
+		if w.fixWaiting != "" && a.active[ref] == nil && a.reviews[ref] == nil {
 			waits = append(waits, fixWait{ref: ref, conflict: w.fixWaiting == prompt.FixConflict, since: w.fixSince})
 		}
 	}
@@ -267,7 +281,7 @@ func (a *Agent) startFixes(ctx context.Context) {
 		full := a.slotsTaken() >= a.maxParallel
 		slot, _, _ := a.hasSlot(fw.ref, limit)
 		w := a.watches[fw.ref]
-		still := w != nil && w.fixWaiting != "" && a.active[fw.ref] == nil
+		still := w != nil && w.fixWaiting != "" && a.active[fw.ref] == nil && a.reviews[fw.ref] == nil
 		a.mu.Unlock()
 		if full {
 			return
@@ -381,16 +395,16 @@ func (a *Agent) checkWatch(ctx context.Context, ref forge.IssueRef, w *watch, fo
 	case len(checks) == 0:
 		a.endWait(w, "")
 		if age >= ciAppearWithin {
-			a.ciOver(ctx, ref, w, "no CI ran on the commit")
+			a.ciOver(ctx, ref, w, "no CI ran on the commit", true)
 		}
 	case running:
 		a.endWait(w, "")
 		if age >= ciWatchFor {
-			a.ciOver(ctx, ref, w, fmt.Sprintf("the CI did not finish within %s", ciWatchFor))
+			a.ciOver(ctx, ref, w, fmt.Sprintf("the CI did not finish within %s", ciWatchFor), false)
 		}
 	case len(failed) == 0:
 		a.endWait(w, "")
-		a.ciOver(ctx, ref, w, "the CI passed")
+		a.ciOver(ctx, ref, w, "the CI passed", true)
 	case w.adoptFrom != "":
 		a.unwatch(ref, "the CI of the commit pushed from outside switchboard failed")
 	default:
@@ -422,7 +436,7 @@ func (a *Agent) adopt(ref forge.IssueRef, w *watch, head string) {
 // failure (ADR-078). The done fixes nothing (no fix=), so a merge the inbox waits to make after a conflict fix
 // (ADR-048) does not take a commit the agent did not make.
 func (a *Agent) adoptOver(ctx context.Context, ref forge.IssueRef, w *watch) {
-	o := &outcome{Run: newID(), State: marker.Done, SHA: w.sha, CR: w.cr, msg: a.msg}
+	o := &outcome{Run: newID(), State: marker.Done, SHA: w.sha, CR: w.cr, Origin: marker.OriginOutside, msg: a.msg}
 	o.set(marker.Done, "", a.msg.doneTitle, fmt.Sprintf(a.msg.adopted, shortCommit(w.adoptFrom), shortCommit(w.sha)), a.changeLine(ctx, ref, w))
 	a.mu.Lock()
 	w.adoptDone = o
@@ -439,7 +453,7 @@ func (a *Agent) writeAdoptDone(ctx context.Context, ref forge.IssueRef, w *watch
 		return
 	}
 	a.mu.Lock()
-	w.adoptFrom, w.adoptDone = "", nil
+	w.adoptFrom, w.adoptDone, w.outside = "", nil, true
 	a.mu.Unlock()
 	a.logf("%s: posted a done for %s, pushed from outside switchboard", ref, o.SHA)
 	a.Audit.Log("ci.adopted", map[string]any{"issue": ref.String(), "sha": o.SHA, "run": o.Run})

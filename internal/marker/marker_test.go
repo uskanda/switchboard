@@ -176,3 +176,97 @@ func TestAlignRoundTrips(t *testing.T) {
 		t.Fatalf("a marker without align writes it: %s", m.Format())
 	}
 }
+
+// A done post tells that the verify command passed for it, and that its commit was pushed from outside switchboard;
+// other done posts, and older markers, carry neither (ADR-089).
+func TestDoneMarkerCarriesVerifyAndOrigin(t *testing.T) {
+	line := Marker{Host: "h", State: Done, SHA: "def", CR: 9, Verify: VerifyPassed, At: at}.Format()
+	if !strings.Contains(line, " verify=passed") || strings.Contains(line, "origin=") {
+		t.Fatalf("Format = %q", line)
+	}
+	if got, ok := Parse(line); !ok || got.Verify != "passed" || got.Origin != "" {
+		t.Fatalf("Parse = %+v, %v", got, ok)
+	}
+	line = Marker{Host: "h", State: Done, SHA: "8739520", CR: 9, Origin: OriginOutside, At: at}.Format()
+	if !strings.Contains(line, " origin=outside") || strings.Contains(line, "verify=") {
+		t.Fatalf("Format = %q", line)
+	}
+	if got, ok := Parse(line); !ok || got.Origin != "outside" || got.Verify != "" || got.Transient() {
+		t.Fatalf("Parse = %+v, %v", got, ok)
+	}
+	old, ok := Parse("<!-- switchboard v=1 host=h state=done sha=abc cr=48 fix=ci -->")
+	if !ok || old.Verify != "" || old.Origin != "" || old.Fix != "ci" || old.SHA != "abc" {
+		t.Fatalf("an old marker reads differently: %+v, %v", old, ok)
+	}
+}
+
+// The note of a review run changes no state: the done post before it stays the agent's latest state post, also for a
+// version that does not know the note's keys (ADR-089).
+func TestReviewNoteMarker(t *testing.T) {
+	zero := 0
+	line := Marker{Host: "h", Run: "r", State: Note, Reason: Review, SHA: "def", CR: 9, Result: ResultOK,
+		Blocking: &zero, Floor: No, Critical: No, Single: Yes, At: at}.Format()
+	for _, want := range []string{" state=note reason=review ", " sha=def cr=9 ", " result=ok blocking=0 floor=no critical=no single=yes"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("Format = %q, lacks %q", line, want)
+		}
+	}
+	got, ok := Parse("summary\n\n" + line)
+	if !ok || !got.IsReview() || !got.Transient() || got.SHA != "def" || got.CR != 9 {
+		t.Fatalf("Parse = %+v, %v", got, ok)
+	}
+	if n, ok := got.ReviewAnswer(); !ok || n != 0 || got.Floor != No || got.Critical != No || got.Single != Yes {
+		t.Fatalf("ReviewAnswer = %d, %v of %+v", n, ok, got)
+	}
+	two := 2
+	got, _ = Parse(Marker{State: Note, Reason: Review, SHA: "def", CR: 9, Result: ResultOK, Blocking: &two, Floor: Yes, Critical: Unsure, Single: No}.Format())
+	if n, ok := got.ReviewAnswer(); !ok || n != 2 {
+		t.Fatalf("ReviewAnswer = %d, %v of %+v", n, ok, got)
+	}
+}
+
+// A review run that gave no answer says so and carries none of the answer's values.
+func TestReviewNoteWithoutAnAnswer(t *testing.T) {
+	line := Marker{Host: "h", Run: "r", State: Note, Reason: Review, SHA: "def", CR: 9, Result: ResultError, At: at}.Format()
+	for _, k := range []string{"blocking=", "floor=", "critical=", "single="} {
+		if strings.Contains(line, k) {
+			t.Fatalf("Format = %q: a note without an answer carries %s", line, k)
+		}
+	}
+	got, ok := Parse(line)
+	if !ok || !got.IsReview() || got.Result != "error" {
+		t.Fatalf("Parse = %+v, %v", got, ok)
+	}
+	if _, ok := got.ReviewAnswer(); ok {
+		t.Fatal("a note without an answer reads as an answer")
+	}
+}
+
+// Only a note whose every value is one of the fixed values is an answer: nothing is filled in.
+func TestReviewAnswerNeedsEveryValue(t *testing.T) {
+	const head = "<!-- switchboard v=1 host=h state=note reason=review sha=def cr=9 "
+	for _, tail := range []string{
+		"result=ok floor=no critical=no single=yes -->",                // no blocking
+		"result=ok blocking=x floor=no critical=no single=yes -->",     // not a number
+		"result=ok blocking=-1 floor=no critical=no single=yes -->",    // negative
+		"result=ok blocking=0 critical=no single=yes -->",              // no floor
+		"result=ok blocking=0 floor=maybe critical=no single=yes -->",  // floor is yes or no
+		"result=ok blocking=0 floor=no critical=fine single=yes -->",   // critical is yes, no or unsure
+		"result=ok blocking=0 floor=no critical=no -->",                // no single
+		"result=ok blocking=0 floor=no critical=no single=unsure -->",  // single is yes or no
+		"result=passed blocking=0 floor=no critical=no single=yes -->", // an unknown result
+		"blocking=0 floor=no critical=no single=yes -->",               // no result
+	} {
+		m, ok := Parse(head + tail)
+		if !ok || !m.IsReview() {
+			t.Fatalf("%s: Parse = %+v, %v", tail, m, ok)
+		}
+		if _, ok := m.ReviewAnswer(); ok {
+			t.Errorf("%s reads as an answer", tail)
+		}
+	}
+	m, _ := Parse(strings.Replace(head, "state=note reason=review", "state=note reason=base", 1) + "result=ok blocking=0 floor=no critical=no single=yes -->")
+	if _, ok := m.ReviewAnswer(); ok || m.IsReview() {
+		t.Error("another note reads as a review")
+	}
+}

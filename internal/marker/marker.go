@@ -12,6 +12,10 @@
 // the fix run taken up from it carries requeue=<its round>, from which the fix runs are counted again (ADR-077).
 // The body of the issue a scheduled check opened, and each comment on how the check went since, carry state=check
 // check=<name> reason=<failed|passed>, and digest=<what failed> when it failed (ADR-085).
+// A done post also carries verify=passed when the agent ran the project's verify command for it and the command
+// passed, and origin=outside when its commit was pushed from outside switchboard. The note a review run leaves
+// (state=note reason=review) names the commit and the change request it read (sha=, cr=) and result=<ok|error>; with
+// result=ok it also carries blocking=<count> floor=<yes|no> critical=<yes|no|unsure> single=<yes|no> (ADR-089).
 // Unknown keys are ignored, so that a newer version's marker still parses.
 package marker
 
@@ -34,7 +38,7 @@ type Marker struct {
 	Session string
 	Run     string
 	State   string // running (the claim of a run), progress (its progress comment), queued, waiting, done, attachment, note
-	Reason  string // for waiting: question, permission, error, verify, limit, plan-questions, plan, push, ci, conflict; for queued: the limit or the pause, or conflict for a requeued conflict fix; for running: fix on a fix run's claim, plan-skipped on the claim of a plan run's skip
+	Reason  string // for waiting: question, permission, error, verify, limit, plan-questions, plan, push, ci, conflict, review; for note: base, review; for queued: the limit or the pause, or conflict for a requeued conflict fix; for running: fix on a fix run's claim, plan-skipped on the claim of a plan run's skip
 	Ack     int64  // the last comment ID the run took in
 	At      time.Time
 	Mode    string // on a claim made from a start label: plan, auto or direct; direct on the claim of a plan run's skip
@@ -53,6 +57,20 @@ type Marker struct {
 	Check string
 	// Digest, on a failed check: a hash of what failed, to tell whether the next failure is the same.
 	Digest string
+	// Verify, on a done post, is VerifyPassed when the agent ran the project's verify command for that done and the
+	// command passed; empty on a done the agent did not verify (ADR-089).
+	Verify string
+	// Origin, on a done post, is OriginOutside when its commit was pushed from outside switchboard (ADR-078); empty
+	// on the done of a commit the agent pushed.
+	Origin string
+	// Result, on the note of a review run: ResultOK when the run's answer could be read, ResultError when not. With
+	// ResultOK the note carries the answer: Blocking, the number of findings that stop a merge, Floor (Yes or No),
+	// Critical (Yes, No or Unsure) and Single (Yes or No). ReviewAnswer reads them (ADR-089).
+	Result   string
+	Blocking *int
+	Floor    string
+	Critical string
+	Single   string
 }
 
 // The modes a claim names, and the reasons of the waits in the plan stage.
@@ -85,6 +103,18 @@ const (
 	// How a scheduled check went.
 	CheckFailed = "failed"
 	CheckPassed = "passed"
+	// Review is what the note of a review run names, what the done post of a fix run started from its findings fixed,
+	// and the wait those findings end in past the fix limit (ADR-089).
+	Review = "review"
+	// The results of a review run, and the values of its answer.
+	ResultOK    = "ok"
+	ResultError = "error"
+	Yes         = "yes"
+	No          = "no"
+	Unsure      = "unsure"
+	// VerifyPassed and OriginOutside are the values of a done post's verify and origin.
+	VerifyPassed  = "passed"
+	OriginOutside = "outside"
 )
 
 // The states a marker names.
@@ -108,6 +138,22 @@ const (
 // of a run, its progress comment, the queued comment, the comment that attaches a run's images, a note, or the result of a scheduled check.
 func (m *Marker) Transient() bool {
 	return m.State == Running || m.State == Progress || m.State == Queued || m.State == Attachment || m.State == Note || m.State == Checked
+}
+
+// IsReview reports whether m marks the note of a review run.
+func (m *Marker) IsReview() bool { return m.State == Note && m.Reason == Review }
+
+// ReviewAnswer returns the number of blocking findings of the review note m, and whether m is a review note whose
+// answer could be read: result=ok, and every value of the answer one of its fixed values. A note that lacks a value
+// or holds another one is no answer; nothing is filled in.
+func (m *Marker) ReviewAnswer() (blocking int, ok bool) {
+	if !m.IsReview() || m.Result != ResultOK || m.Blocking == nil || *m.Blocking < 0 {
+		return 0, false
+	}
+	if (m.Floor != Yes && m.Floor != No) || (m.Critical != Yes && m.Critical != No && m.Critical != Unsure) || (m.Single != Yes && m.Single != No) {
+		return 0, false
+	}
+	return *m.Blocking, true
 }
 
 // clean keeps a value on one token: spaces become underscores and the comment terminator cannot appear.
@@ -149,6 +195,15 @@ func (m Marker) Format() string {
 		fmt.Fprintf(&b, " cr=%d", m.CR)
 	}
 	add("fix", m.Fix)
+	add("verify", m.Verify)
+	add("origin", m.Origin)
+	add("result", m.Result)
+	if m.Blocking != nil {
+		fmt.Fprintf(&b, " blocking=%d", *m.Blocking)
+	}
+	add("floor", m.Floor)
+	add("critical", m.Critical)
+	add("single", m.Single)
 	if !m.Until.IsZero() {
 		fmt.Fprintf(&b, " until=%s", m.Until.UTC().Format(time.RFC3339))
 	}
@@ -205,6 +260,22 @@ func Parse(body string) (*Marker, bool) {
 			m.CR, _ = strconv.Atoi(v)
 		case "fix":
 			m.Fix = v
+		case "verify":
+			m.Verify = v
+		case "origin":
+			m.Origin = v
+		case "result":
+			m.Result = v
+		case "blocking":
+			if n, err := strconv.Atoi(v); err == nil {
+				m.Blocking = &n
+			}
+		case "floor":
+			m.Floor = v
+		case "critical":
+			m.Critical = v
+		case "single":
+			m.Single = v
 		case "until":
 			m.Until, _ = time.Parse(time.RFC3339, v)
 		case "requeue":

@@ -404,8 +404,11 @@ func (a *Agent) work(ctx context.Context, pl *plan, rec record) (o *outcome) {
 		// wrote goes in as data (ADR-085).
 		in.Body, in.Check = prompt.CheckBody(check, !a.isPrivate(p.Ref)), a.checkData(p, check, is, pl.comments)
 	}
+	// The note of the review run on the latest done is another run's reading of the change: it goes in fenced, as
+	// data, and no review note is shown as a post of the agent (ADR-089).
+	in.Review = pl.reviewOfLastDone()
 	for i, c := range pl.comments {
-		if a.isCheckPost(is.Ref, c) {
+		if a.isCheckPost(is.Ref, c) || pl.isReviewNote(i) {
 			continue
 		}
 		var k prompt.Kind
@@ -478,6 +481,9 @@ func (a *Agent) work(ctx context.Context, pl *plan, rec record) (o *outcome) {
 		req.SystemPrompt = prompt.SkippedSystem(lang, p.BaseBranch, pl.planID)
 	case fixRun:
 		in.Task, in.Failure = prompt.FixTask, pl.fix.report
+		if pl.fix.cause == prompt.FixReview {
+			in.Task = prompt.ReviewFixTask // what to fix is in the fenced review
+		}
 		req.SystemPrompt = prompt.FixSystem(lang, p.BaseBranch, pl.fix.cause)
 	}
 	if pl.kind != planRun {
@@ -619,6 +625,15 @@ func (a *Agent) finish(ctx context.Context, pl *plan, sp *workspace.Space, d *De
 	}
 	verified := a.msg.notVerified
 	if cmd := p.VerifyCommand; cmd != "" {
+		// The command runs in the worktree. It ran on the commit only when the worktree held the commit and nothing
+		// else as it started: a file the run left uncommitted may be what made it pass.
+		clean, cerr := sp.Clean(ctx)
+		if cerr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			a.logf("%s: read the worktree before the verify command: %v; the done will not say verify=passed", is.Ref, cerr)
+		}
 		// The command runs code claude wrote, so it gets claude's environment: no forge token.
 		out, err := a.shell(ctx, sp.Dir(), claudecode.WithGoCache(claudecode.Env(a.Env, "subscription"), goCacheDir(a.Env)), cmd)
 		if ctx.Err() != nil {
@@ -628,6 +643,7 @@ func (a *Agent) finish(ctx context.Context, pl *plan, sp *workspace.Space, d *De
 			return o.verify(fmt.Sprintf(a.msg.verifyFailed, cmd) + "\n\n```\n" + tail(out) + "\n```")
 		}
 		verified = fmt.Sprintf(a.msg.verified, cmd)
+		o.Verified = cerr == nil && clean // the done says so (verify=passed), for the merge gate (ADR-089)
 	}
 	body := fmt.Sprintf("Closes #%d\n\n## %s\n\n%s\n\n## %s\n\n%s\n", is.Ref.Number, a.msg.prSummary, d.Summary, a.msg.prVerification, verified)
 	problems, err := sp.CheckOutput(ctx, p.ProtectedPathsExtra, []string{d.Summary, body})

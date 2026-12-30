@@ -68,6 +68,7 @@ const autoMergeReasons = defineMessages({
     waiting: "issueが返答待ちになりました。衝突の直しが上限を超えたときもこうなります。",
     instruction: "人の指示で実行が始まりました。変更を見てからマージしてください。",
     not_fix: "直す実行でない投稿で、コミットが変わりました。変更を見てからマージしてください。",
+    review_fix: "判定役の指摘を直す実行で、コミットが変わりました。変更を見てからマージしてください。",
     changed: "完了の投稿が、別のPR/MRを指しています。",
     change_closed: "PR/MRが閉じられたか、マージ済みです。",
     pushed: "エージェントのものでないコミットが、PR/MRに足されました。",
@@ -80,6 +81,7 @@ const autoMergeReasons = defineMessages({
     waiting: "The issue is waiting for a reply. This also happens when the conflict fixes exceed their limit.",
     instruction: "A person's instruction started a run. Review the changes, then merge.",
     not_fix: "The commits changed outside a fix run. Review the changes, then merge.",
+    review_fix: "A fix run changed the commits after a review found problems. Review the changes, then merge.",
     changed: "The done post points to another pull or merge request.",
     change_closed: "The pull or merge request was closed or is already merged.",
     pushed: "A commit that is not the agent's was added to the pull or merge request.",
@@ -576,4 +578,4 @@ export function oldestWaiting(items: Item[]): Item | undefined {
 }
 
 /** attention tells the reasons that wait on a decision from the ones that report a failure. */
-export const isFailure = (reason: string) => ["error", "permission", "push", "ci", "conflict"].includes(reason);
+export const isFailure = (reason: string) => ["error", "permission", "push", "ci", "conflict", "review"].includes(reason);

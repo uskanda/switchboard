@@ -33,6 +33,16 @@ func (s *Space) State(ctx context.Context) (GitState, error) {
 	return GitState{head: head, status: status, diff: hex.EncodeToString(sum[:])}, nil
 }
 
+// Clean reports whether the worktree holds its commit and nothing else: no tracked file differs from it and no file is
+// untracked. Ignored files do not count.
+func (s *Space) Clean(ctx context.Context) (bool, error) {
+	status, err := s.git(ctx, s.Dir(), nil, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return false, err
+	}
+	return status == "", nil
+}
+
 // Changed reports whether after differs from before, and the paths whose status line is new in after. The paths are
 // empty when only the commit or the content of files that already differed changed.
 func Changed(before, after GitState) (paths []string, changed bool) {

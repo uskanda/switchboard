@@ -5,10 +5,15 @@
 ### Requirement: 完了のマーカーの検証の印
 実行が `done` を宣言し、エージェントがその実行で `verify_command` を実行して成功したとき、完了のコメントのマーカーは `verify=passed` を持たなければならない（MUST）。
 次のどちらかのとき、完了のコメントのマーカーは `verify` を持ってはならない（MUST NOT）。`verify_command` が空のときと、エージェントがその完了のために `verify_command` を実行していないときである。
+`verify_command` を始めるときのworktreeが、コミットと違う中身のときも、完了のコメントのマーカーは `verify` を持ってはならない（MUST NOT）。違う中身とは、コミットしていない変更か、追跡していないファイルがあることである。gitが無視するファイルは数えない。
 
 #### Scenario: 検証が成功する
 - **WHEN** `verify_command` のあるプロジェクトで、実行が `done` を宣言し、検証が成功する
 - **THEN** 完了のコメントのマーカーに `verify=passed` がある
+
+#### Scenario: コミットしていないファイルがある
+- **WHEN** 実行が、コミットしていないファイルをworktreeに残して `done` を宣言し、検証が成功する
+- **THEN** 完了のコメントのマーカーに `verify` は無い
 
 #### Scenario: 検証が無い
 - **WHEN** `verify_command` の無いプロジェクトで、実行が `done` を宣言する
