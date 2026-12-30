@@ -57,8 +57,17 @@ type Forge struct {
 	// FailCI, when set, is returned by every CommitChecks and CheckLog call.
 	FailCI error
 	ci     *ci
-	// FailMerge, when set, is returned by every MergeChangeRequest call.
+	// FailMerge, when set, is returned by every MergeChangeRequest call; FailMergedCommit by every MergedCommit
+	// call, and FailNote by every NoteChangeRequest call.
 	FailMerge error
+	// FailAfterMerge, when set, is returned by the next MergeChangeRequest call that merged: the forge merged, and
+	// the answer was lost.
+	FailAfterMerge   error
+	FailMergedCommit error
+	FailNote         error
+	// OnMergedCommit, when set, is called at the start of every MergedCommit call, without the lock.
+	OnMergedCommit func()
+	mergeCalls     int
 	// FailHead, when set, is returned by every ChangeRequestHead call.
 	FailHead error
 	changes  map[string]*Change // change requests by changeKey, for MergeChangeRequest

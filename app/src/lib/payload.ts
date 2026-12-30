@@ -1,7 +1,9 @@
 import { issuePath } from "./url";
 
 // What a push notification carries, as the inbox service writes it into the FCM data's body (internal/push): the
-// issue, its state and reason, and the start of the post it reports on. No question or plan is in it.
+// issue, its state and reason, and the start of the post it reports on. No question or plan is in it. The state
+// "merged" tells of a change request the merge gate merged, with the level of the project's merge; since is then
+// when it was merged.
 export type Payload = {
   ref: string;
   state: string;
@@ -9,7 +11,11 @@ export type Payload = {
   since: string;
   change_number?: number;
   change_sha?: string;
+  level?: string;
 };
+
+/** The state of the notification that tells of a merge the gate made. */
+export const MERGED = "merged";
 
 /** The buttons the app registers on its notification categories. */
 export const APPROVE = "approve";
@@ -42,10 +48,11 @@ export type Route = { kind: "open"; path: string } | { kind: "approve"; ref: str
 
 /**
  * routeOf is what pressing a notification does: approve sends the approval of a plan, merge opens the issue with
- * its merge dialog, and the notification itself (or a button that does not fit) opens the issue.
+ * its merge dialog, and the notification itself (or a button that does not fit) opens the issue. A change request the
+ * gate merged has nothing left to merge: its notification only opens the issue.
  */
 export function routeOf(action: string, p: Payload, loginOn = false): Route {
   // With the WUI's login on (issue #146), the app posts nothing on its own: the approval is pressed on the issue's page.
   if (action === APPROVE && !loginOn && p.state === "waiting" && p.reason === "plan") return { kind: "approve", ref: p.ref, since: p.since };
-  return { kind: "open", path: issuePath(p.ref, action === MERGE) };
+  return { kind: "open", path: issuePath(p.ref, action === MERGE && p.state !== MERGED) };
 }

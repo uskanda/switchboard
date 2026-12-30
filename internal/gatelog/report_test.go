@@ -106,3 +106,37 @@ func TestAnEmptyReportSaysSo(t *testing.T) {
 		t.Fatalf("report = %q", out.String())
 	}
 }
+
+// A commit the gate merged is shown as merged by the gate, and counted apart from those it would have merged in a
+// project that only records.
+func TestTheReportTellsWhatTheGateMergedFromWhatItWouldHaveMerged(t *testing.T) {
+	gh := fake.New(nil)
+	gh.SetChange("o", "r", 9, fake.Change{Head: "abc", Merged: true})
+	gh.SetChange("o", "r", 10, fake.Change{Head: "bbb"})
+	gh.SetChange("o", "r", 11, fake.Change{Head: "ccc"})
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	records := []Record{
+		// While the project only recorded, the gate would have merged the commit; later it merged it.
+		{At: at, Ref: "gh:o/r#1", CR: 9, SHA: "abc", Level: "always", Verdict: Merge},
+		{At: at.Add(time.Hour), Ref: "gh:o/r#1", CR: 9, SHA: "abc", Level: "always", Verdict: Hold, Reason: "base_pending"},
+		{At: at.Add(2 * time.Hour), Ref: "gh:o/r#1", CR: 9, SHA: "abc", Level: "always", Verdict: Merge, Merged: true},
+		{At: at, Ref: "gh:o/r#2", CR: 10, SHA: "bbb", Level: "always", Verdict: Merge},
+		{At: at, Ref: "gh:o/r#3", CR: 11, SHA: "ccc", Level: "always", Verdict: Hold, Reason: "daily_limit"},
+	}
+	rows := Report(context.Background(), records, map[string]forge.CI{forge.GitHub: gh})
+	if len(rows) != 3 || !rows[0].Merged || rows[0].At != at.Add(2*time.Hour) || rows[1].Merged || rows[2].Reason != "daily_limit" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	var out bytes.Buffer
+	PrintReport(&out, rows)
+	for _, line := range []string{
+		"gh:o/r#1  #9      abc     always  merged by the gate  merged as judged",
+		"gh:o/r#2  #10     bbb     always  merge               open, as judged",
+		"gh:o/r#3  #11     ccc     always  hold: daily_limit   open, as judged",
+		"gh:o/r: 3 commits judged; the gate merged 1, would have merged 1 (1 still open) and held 1",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("the report lacks the line\n%s\nin\n%s", line, out.String())
+		}
+	}
+}

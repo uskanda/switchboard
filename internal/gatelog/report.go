@@ -97,8 +97,8 @@ var tallyText = map[string]string{
 	Unread:         "not read",
 }
 
-// PrintReport writes rows as a table, then for each project how many commits the gate would have merged, with what
-// became of them, and how many it held.
+// PrintReport writes rows as a table, then for each project how many commits the gate merged, how many it would have
+// merged in a project that only records, with what became of those, and how many it held.
 func PrintReport(w io.Writer, rows []Row) {
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "The gate has recorded no verdict yet.")
@@ -107,14 +107,17 @@ func PrintReport(w io.Writer, rows []Row) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ISSUE\tCHANGE\tCOMMIT\tLEVEL\tVERDICT\tSINCE")
 	type tally struct {
-		judged, merge, hold int
-		since               map[string]int
+		judged, merged, merge, hold int
+		since                       map[string]int
 	}
 	tallies := map[string]*tally{}
 	var projects []string
 	for _, r := range rows {
 		verdict := r.Verdict
-		if r.Reason != "" {
+		switch {
+		case r.Verdict == Merge && r.Merged:
+			verdict = "merged by the gate"
+		case r.Reason != "":
 			verdict += ": " + r.Reason
 		}
 		sha := r.SHA
@@ -130,10 +133,13 @@ func PrintReport(w io.Writer, rows []Row) {
 			projects = append(projects, project)
 		}
 		t.judged++
-		if r.Verdict == Merge {
+		switch {
+		case r.Verdict == Merge && r.Merged:
+			t.merged++
+		case r.Verdict == Merge:
 			t.merge++
 			t.since[r.Since]++
-		} else {
+		default:
 			t.hold++
 		}
 	}
@@ -146,7 +152,11 @@ func PrintReport(w io.Writer, rows []Row) {
 		if t.judged == 1 {
 			noun = "commit"
 		}
-		line := fmt.Sprintf("%s: %d %s judged; the gate would have merged %d", p, t.judged, noun, t.merge)
+		line := fmt.Sprintf("%s: %d %s judged; the gate ", p, t.judged, noun)
+		if t.merged > 0 {
+			line += fmt.Sprintf("merged %d, ", t.merged)
+		}
+		line += fmt.Sprintf("would have merged %d", t.merge)
 		var parts []string
 		for _, s := range []string{MergedAsJudged, MergedChanged, Closed, OpenAsJudged, OpenChanged, Unread} {
 			if n := t.since[s]; n > 0 {

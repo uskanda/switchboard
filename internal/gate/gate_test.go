@@ -362,3 +362,44 @@ func TestTheGateAsksOnlyForTheReadsItNeeds(t *testing.T) {
 		t.Errorf("always without rules: Judge = %+v, want a merge", v)
 	}
 }
+
+// A merge verdict says what it rests on, for the record the gate leaves on the change request: how the rules bore
+// on the change, its size, and the checks that passed.
+func TestAMergeVerdictSaysWhatItRestsOn(t *testing.T) {
+	always, auto := config.MergeAlways, config.MergeAuto
+	for _, tc := range []struct {
+		name   string
+		level  config.Merge
+		change func(in *Input)
+		want   Basis
+	}{
+		{"always", always, func(in *Input) {}, Basis{Rules: RulesNotAsked, Files: 1, Lines: 12, Passed: 1}},
+		{"auto without a rules file", auto, func(in *Input) {}, Basis{Rules: RulesAbsent, Files: 1, Lines: 12, Passed: 1}},
+		{"auto within the rules", auto, func(in *Input) {
+			in.Rules = rules(mergerules.Rules{MaxLines: intp(300)})
+			in.Checks.List = append(in.Checks.List, ok("lint"), forge.Check{Name: "deploy", Done: true, Conclusion: forge.Skipped})
+		}, Basis{Rules: RulesWithin, Files: 1, Lines: 12, Passed: 2}},
+		{"auto with only free paths", auto, func(in *Input) {
+			in.Rules = rules(mergerules.Rules{FreePaths: []string{"docs/**"}})
+			in.Files = files(forge.ChangedFile{Path: "docs/a.md", Added: 40}, forge.ChangedFile{Path: "docs/b.md", Removed: 2})
+		}, Basis{Rules: RulesFree, Files: 2, Lines: 42, Passed: 1}},
+		{"no check, and a done the agent verified", always, func(in *Input) {
+			in.Checks.List = nil
+			in.Done.Verify = marker.VerifyPassed
+		}, Basis{Rules: RulesNotAsked, Files: 1, Lines: 12, Verified: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := passing(tc.level)
+			tc.change(&in)
+			v := Judge(in)
+			if !v.Merge || v.Basis == nil || *v.Basis != tc.want {
+				t.Fatalf("Judge = %+v with basis %+v, want a merge that rests on %+v", v, v.Basis, tc.want)
+			}
+		})
+	}
+	in := passing(auto)
+	in.Review.Critical = marker.Yes
+	if v := Judge(in); v.Merge || v.Basis != nil {
+		t.Fatalf("a hold carries a basis: %+v", v)
+	}
+}

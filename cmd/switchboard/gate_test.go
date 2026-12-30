@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/uskanda/switchboard/inboxapi"
 	"github.com/uskanda/switchboard/internal/cli"
+	"github.com/uskanda/switchboard/internal/config"
 	"github.com/uskanda/switchboard/internal/forge"
 	"github.com/uskanda/switchboard/internal/forge/fake"
 	"github.com/uskanda/switchboard/internal/gatelog"
+	"github.com/uskanda/switchboard/internal/gatestate"
 	"github.com/uskanda/switchboard/internal/instructions"
 	"github.com/uskanda/switchboard/internal/state"
 )
@@ -45,7 +49,88 @@ func TestInboxAPIHasAMergeGate(t *testing.T) {
 			if api.Gate == nil || api.Gate.Off != tc.off || api.Gate.Changes[forge.GitHub] != gh {
 				t.Fatalf("gate = %+v, want off=%q reading with the inbox forge", api.Gate, tc.off)
 			}
+			// It writes its record with the same client, and takes the daily cap of the configuration.
+			if api.Gate.Records[forge.GitHub] != gh || api.Gate.PerDay != config.DefaultMergesPerDay {
+				t.Fatalf("gate = %+v, want the inbox forge for the records and the default cap", api.Gate)
+			}
 		})
+	}
+	cfg := load(t, gateProjects+"inbox:\n  merge_gate: {max_per_day: 3}\n")
+	if api, _ := inboxAPI(cfg, map[string]forge.Forge{forge.GitHub: fake.New(nil)}, instructions.Store{}); api.Gate.PerDay != 3 {
+		t.Fatalf("PerDay = %d, want the 3 of inbox.merge_gate.max_per_day", api.Gate.PerDay)
+	}
+}
+
+// The gate is stopped and resumed on the host by writing the state directory, with or without a running service.
+func TestTheGateIsStoppedAndResumedOnTheHost(t *testing.T) {
+	d := state.Dir{Path: t.TempDir()}
+	store := gatestate.Open(d)
+	var out bytes.Buffer
+	if err := gateStop(&out, d); err != nil || !strings.Contains(out.String(), "the merge gate is stopped") {
+		t.Fatalf("stop: %v\n%s", err, out.String())
+	}
+	if st, err := store.Read(); err != nil || st.Stopped == nil {
+		t.Fatalf("after the stop: %+v, %v", st, err)
+	}
+	out.Reset()
+	if err := gateStop(&out, d); err != nil || !strings.Contains(out.String(), "already stopped") {
+		t.Fatalf("a second stop: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := gateStatus(&out, load(t, gateProjects), d); err != nil || !strings.Contains(out.String(), "gate: stopped") ||
+		!strings.Contains(out.String(), "switchboard inbox gate resume") {
+		t.Fatalf("status of a stopped gate: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := gateResume(&out, d); err != nil || !strings.Contains(out.String(), "the merge gate runs again") {
+		t.Fatalf("resume: %v\n%s", err, out.String())
+	}
+	if st, err := store.Read(); err != nil || st.Stopped != nil {
+		t.Fatalf("after the resume: %+v, %v", st, err)
+	}
+	out.Reset()
+	if err := gateResume(&out, d); err != nil || !strings.Contains(out.String(), "was not stopped") {
+		t.Fatalf("a second resume: %v\n%s", err, out.String())
+	}
+	// Both are written to the audit log.
+	log, err := os.ReadFile(filepath.Join(d.Path, "audit.jsonl"))
+	if err != nil || strings.Count(string(log), `"gate.stopped"`) != 1 || strings.Count(string(log), `"gate.resumed"`) != 1 {
+		t.Fatalf("audit log: %v\n%s", err, log)
+	}
+}
+
+func TestGateStatusShowsWhatTheGateMerged(t *testing.T) {
+	d := state.Dir{Path: t.TempDir()}
+	store := gatestate.Open(d)
+	now := time.Now()
+	for _, m := range []gatestate.Merge{
+		{Ref: "gh:o/r#50", CR: 9, SHA: "abc1234def", Level: "auto", At: now.Add(-2 * time.Hour)},
+		{Ref: "gh:o/r#40", CR: 7, SHA: "0123456789", Level: "auto", At: now.Add(-30 * time.Hour)},
+	} {
+		if err := store.AddMerge(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	if err := gateStatus(&out, load(t, gateProjects), d); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"gate: on", "merged: 1 change request(s) within 24 hours, 2 within 7 days", "gh:o/r#50", "#9", "abc1234"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("status lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "recording only") {
+		t.Errorf("status still says the gate only records:\n%s", got)
+	}
+	// A state the gate cannot read is said, as the service takes it: stopped.
+	if err := os.WriteFile(filepath.Join(d.Path, gatestate.File), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := gateStatus(&out, load(t, gateProjects), d); err == nil || !strings.Contains(out.String(), "gate: stopped (the state cannot be read") {
+		t.Fatalf("status over a broken state: %v\n%s", err, out.String())
 	}
 }
 
@@ -65,7 +150,7 @@ func TestGateStatusShowsTheProjectsTheGateCovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"gate: on, recording only", "a running inbox service takes inbox.merge_gate and inbox.auth when it starts",
+	for _, want := range []string{"gate: on", "a running inbox service takes inbox.merge_gate and inbox.auth when it starts",
 		"gh:o/r    auto    merge_observe", "gl:nas/b  always", "records: 2 verdict(s) of 1 commit(s) in " + d.Path} {
 		if !strings.Contains(got, want) {
 			t.Errorf("status lacks %q:\n%s", want, got)
@@ -136,16 +221,39 @@ func TestTheGateCommandsAreListedAndTakeNoArguments(t *testing.T) {
 	if code := cli.Run([]string{"--help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help: exit code %d", code)
 	}
-	for _, name := range []string{"inbox gate status", "inbox gate report"} {
+	for _, name := range []string{"inbox gate status", "inbox gate report", "inbox gate stop", "inbox gate resume"} {
 		if !strings.Contains(out.String(), name) {
 			t.Errorf("help does not list %q", name)
 		}
 	}
 	path := writeConfig(t)
-	for _, args := range [][]string{{"inbox", "gate", "status", "x", "--config", path}, {"inbox", "gate", "report", "x", "--config", path}} {
+	for _, args := range [][]string{{"inbox", "gate", "status", "x", "--config", path}, {"inbox", "gate", "report", "x", "--config", path},
+		{"inbox", "gate", "stop", "x", "--config", path}, {"inbox", "gate", "resume", "x", "--config", path}} {
 		errOut.Reset()
 		if code := cli.Run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage: switchboard inbox gate") {
 			t.Errorf("%v: exit code %d, stderr %q; want a usage error", args, code, errOut.String())
 		}
+	}
+}
+
+// The stop does not read the configuration file: a running service keeps the configuration it started with and goes
+// on merging, so the gate must be stoppable while the file does not load.
+func TestTheGateIsStoppedWithAConfigurationThatDoesNotLoad(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nprojects: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := gatestate.Open(state.Dir{Path: state.DefaultDir()})
+	var out, errOut bytes.Buffer
+	if code := cli.Run([]string{"inbox", "gate", "stop", "--config", path}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "the merge gate is stopped") {
+		t.Fatalf("stop: exit code %d\n%s%s", code, out.String(), errOut.String())
+	}
+	if st, err := store.Read(); err != nil || st.Stopped == nil {
+		t.Fatalf("after the stop: %+v, %v", st, err)
+	}
+	out.Reset()
+	if code := cli.Run([]string{"inbox", "gate", "resume", "--config", path}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "the merge gate runs again") {
+		t.Fatalf("resume: exit code %d\n%s%s", code, out.String(), errOut.String())
 	}
 }

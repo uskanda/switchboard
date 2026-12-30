@@ -59,11 +59,13 @@ const (
 
 // Gate is what the merge gate decided on the change request of a done issue: the level of the project's merge it
 // judged at (always or auto), the verdict, the reason it does not merge (a code such as ci_pending or human_paths;
-// empty for a merge), and when it judged. It never carries the text of a comment or of the change.
+// empty for a merge), and when it judged, or merged. Detail, with the reason refused, is what the forge said when it
+// refused the merge, on one short line. It never carries the text of a comment or of the change.
 type Gate struct {
 	Level   string    `json:"level"`
 	Verdict string    `json:"verdict"`
 	Reason  string    `json:"reason,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
 	At      time.Time `json:"at"`
 }
 
@@ -71,7 +73,19 @@ type Gate struct {
 const (
 	GateStoppedConfig = "config"       // inbox.merge_gate.enabled is false
 	GateStoppedShared = "shared_inbox" // the inbox is shared with groups (inbox.auth names groups)
+	GateStoppedManual = "manual"       // someone stopped it (POST /v1/gate/stop, or switchboard inbox gate stop)
+	GateStoppedState  = "state"        // the service cannot read, or could not write, what it keeps of the gate in its state directory
 )
+
+// GateResult is a change request the merge gate merged: the issue, the change request (Number), the commit merged,
+// the level of the project's merge it was merged at, and when.
+type GateResult struct {
+	Ref    string    `json:"ref"`
+	Number int       `json:"number"`
+	SHA    string    `json:"sha"`
+	Level  string    `json:"level"`
+	At     time.Time `json:"at"`
+}
 
 // GateState is the state of the merge gate as a whole, on a listing of an inbox service whose configuration has a
 // project the gate covers. Running is false while it merges and judges nothing; Stopped then says why.
@@ -125,6 +139,8 @@ type Inbox struct {
 	AutoMergeResults []AutoMergeResult `json:"auto_merge_results,omitempty"`
 	// GateState is the state of the merge gate, when a project is one it covers.
 	GateState *GateState `json:"gate_state,omitempty"`
+	// GateResults are the change requests the merge gate merged within the last 24 hours, oldest first.
+	GateResults []GateResult `json:"gate_results,omitempty"`
 }
 
 // The states of Inbox.Relay. While disconnected (or connecting), changes show at the refresh interval.

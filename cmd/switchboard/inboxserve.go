@@ -21,6 +21,7 @@ import (
 	"github.com/uskanda/switchboard/internal/forge"
 	"github.com/uskanda/switchboard/internal/forge/gitlab"
 	"github.com/uskanda/switchboard/internal/gatelog"
+	"github.com/uskanda/switchboard/internal/gatestate"
 	"github.com/uskanda/switchboard/internal/inbox"
 	"github.com/uskanda/switchboard/internal/inboxserve"
 	"github.com/uskanda/switchboard/internal/instructions"
@@ -66,6 +67,7 @@ func inboxAPI(cfg *config.Config, forges map[string]forge.Forge, store instructi
 	uploads := map[string]forge.UploadReader{}
 	ci := map[string]forge.CI{}
 	changes := map[string]forge.Changes{}
+	records := map[string]forge.MergeRecords{}
 	for kind, f := range forges {
 		if r, ok := f.(forge.Repos); ok {
 			repos[kind] = r
@@ -88,6 +90,9 @@ func inboxAPI(cfg *config.Config, forges map[string]forge.Forge, store instructi
 		if c, ok := f.(forge.Changes); ok {
 			changes[kind] = c
 		}
+		if r, ok := f.(forge.MergeRecords); ok {
+			records[kind] = r
+		}
 	}
 	api = &inboxserve.Server{Inbox: newInbox(cfg, forges), Interval: cfg.Inbox.RefreshInterval, Relay: cfg.Inbox.Relay != nil,
 		Instructions: &inboxserve.Instructions{Store: store, Projects: refsOf(cfg.Projects), Host: cfg.Host.Name},
@@ -98,8 +103,9 @@ func inboxAPI(cfg *config.Config, forges map[string]forge.Forge, store instructi
 		Icons:        &inboxserve.Icons{Config: cfg, Avatars: avatars},
 		IssueImages:  &inboxserve.IssueImages{Config: cfg, Uploads: uploads},
 		CI:           ci,
-		// The merge gate judges the done issues of the projects whose merge is always or auto (ADR-089).
-		Gate: &inboxserve.Gate{Off: gateOff(cfg), Changes: changes},
+		// The merge gate judges the done issues of the projects whose merge is always or auto, and merges those that
+		// meet every condition (ADR-089). It is stopped until inboxServe gives it its place in the state directory.
+		Gate: &inboxserve.Gate{Off: gateOff(cfg), Changes: changes, Records: records, PerDay: cfg.Inbox.MergeGate.PerDay()},
 	}
 	reload = func(ps []config.Project) {
 		next := *cfg
@@ -244,8 +250,9 @@ func inboxServe(args []string, stdout, stderr io.Writer) int {
 	api.Audit = d.Audit()
 	api.Logf = func(format string, args ...any) { fmt.Fprintf(stderr, "switchboard: inbox: "+format+"\n", args...) }
 	go api.RunAutoMerge(ctx)
-	// The merge gate keeps its verdicts in the state directory, and judges whether or not a page listens.
-	api.Gate.Log = gatelog.Open(d)
+	// The merge gate keeps its verdicts, its stop and its merges in the state directory, and judges and merges whether
+	// or not a page listens.
+	api.Gate.Log, api.Gate.State = gatelog.Open(d), gatestate.Open(d)
 	go api.RunGate(ctx)
 	w, err := config.NewWatcher(cfg)
 	if err != nil {
@@ -267,7 +274,7 @@ func inboxServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "switchboard: inbox: the web inbox asks for a GitLab login on", api.GitLab)
 	}
 	if notifier != nil {
-		api.Devices, api.Observer = notifier.Devices, notifier
+		api.Devices, api.Observer, api.GateNotify = notifier.Devices, notifier, notifier
 		api.Watch(ctx)
 		fmt.Fprintln(stderr, "switchboard: inbox: push notifications on: reading the forges every", cfg.Inbox.RefreshInterval)
 	}

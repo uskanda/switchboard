@@ -38,6 +38,7 @@ type Inbox interface {
 	CreateIssue(ctx context.Context, req inboxapi.CreateIssueRequest) (*inboxapi.CreateIssueResponse, error)
 	Merge(ctx context.Context, ref, sha string) (*inboxapi.MergeResult, error)
 	CancelAutoMerge(ctx context.Context, ref string) error
+	StopGate(ctx context.Context) error
 	ProjectIcon(ctx context.Context, ref string) (*inboxapi.Icon, error)
 	IssueImage(ctx context.Context, issue, src string) (*inboxapi.Icon, error)
 	ProjectIcons(ctx context.Context) (inboxapi.ProjectIcons, error)
@@ -163,6 +164,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.answer(w, out, err)
 	case r.URL.Path == "/api/automerge/cancel" && r.Method == http.MethodPost:
 		s.cancelAutoMerge(w, r)
+	case r.URL.Path == "/api/gate/stop" && r.Method == http.MethodPost:
+		// Only the stop: the merge gate is resumed on the host of the inbox service, never from a page (ADR-089).
+		s.stopGate(w, r)
 	case r.URL.Path == "/api/devices" && r.Method == http.MethodPost:
 		s.registerDevice(w, r)
 	case r.URL.Path == "/api/approve" && r.Method == http.MethodPost:
@@ -330,6 +334,20 @@ func (s *Server) cancelAutoMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Inbox.CancelAutoMerge(r.Context(), req.Ref); err != nil {
+		s.answer(w, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stopGate passes the stop of the merge gate on, from the web inbox's own page only: it gets the same checks as a
+// merge. The body says nothing.
+func (s *Server) stopGate(w http.ResponseWriter, r *http.Request) {
+	if code, why := s.sameOrigin(r); code != 0 {
+		send(w, code, inboxapi.Error{Code: inboxapi.CodeInvalid, Message: why})
+		return
+	}
+	if err := s.Inbox.StopGate(r.Context()); err != nil {
 		s.answer(w, nil, err)
 		return
 	}

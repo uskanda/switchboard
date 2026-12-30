@@ -10,6 +10,7 @@ import (
 	"github.com/uskanda/switchboard/inboxapi"
 	"github.com/uskanda/switchboard/internal/forge"
 	"github.com/uskanda/switchboard/internal/forge/fake"
+	"github.com/uskanda/switchboard/internal/gatestate"
 	"github.com/uskanda/switchboard/internal/marker"
 	"github.com/uskanda/switchboard/internal/state"
 	"github.com/uskanda/switchboard/internal/webauth"
@@ -235,5 +236,25 @@ func TestAdmin(t *testing.T) {
 		if got := u.Admin(&webauth.Session{User: c.user, Groups: c.groups}); got != c.want {
 			t.Errorf("Admin(%s) = %v, want %v", c.user, got, c.want)
 		}
+	}
+}
+
+// Only an admin stops the merge gate over the API, as only an admin sees its section of the settings page.
+func TestOnlyAnAdminStopsTheGateOverTheAPI(t *testing.T) {
+	w, _, _ := multi(t)
+	store := gatestate.Open(state.Dir{Path: t.TempDir()})
+	w.srv.Gate = &Gate{State: store, Off: inboxapi.GateStoppedShared}
+	var e *inboxapi.Error
+	if err := w.c.StopGate(as(t, w, "bob")); !errors.As(err, &e) || e.Code != inboxapi.CodeForbidden {
+		t.Fatalf("a member's stop: %v, want it refused as forbidden", err)
+	}
+	if st, err := store.Read(); err != nil || st.Stopped != nil {
+		t.Fatalf("after a member's stop: %+v, %v, want no stop", st, err)
+	}
+	if err := w.c.StopGate(as(t, w, "olivia")); err != nil {
+		t.Fatalf("the owner's stop: %v", err)
+	}
+	if st, err := store.Read(); err != nil || st.Stopped == nil {
+		t.Fatalf("after the owner's stop: %+v, %v, want a stop", st, err)
 	}
 }

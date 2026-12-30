@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/uskanda/switchboard/internal/config"
 	"github.com/uskanda/switchboard/internal/forge"
@@ -36,6 +38,31 @@ type GateJudgment struct {
 	// Unread says that the verdict rests on a read the forge did not answer, or answered with nothing: the next
 	// look may find otherwise, with no change of the issue.
 	Unread bool
+	// Basis is what a merge verdict rests on, and Review the answer of the review it took; both are empty on a
+	// hold. They go into the record the gate leaves on a change request it merged.
+	Basis  gate.Basis
+	Review GateReview
+	// Merged is set by GateMerge when the forge merged the change request. Detail is what the forge said when it
+	// refused (Reason is then gate.Refused): one short line, shown to a person as the forge's words.
+	Merged bool
+	Detail string
+	// Base is the project's base branch, which a change request the gate merges targets.
+	Base string
+}
+
+// GateReview is the answer of a review note the gate took: its values, and none of its text.
+type GateReview struct {
+	Blocking int
+	Floor    string
+	Critical string
+	Single   string
+}
+
+// GateObserve reports whether the project of ref only records what the gate decides (merge_observe); true for an
+// issue of no project.
+func (b *Inbox) GateObserve(ref forge.IssueRef) bool {
+	p, ok := b.project(ref.Kind(), ref.Owner, ref.Repo)
+	return !ok || p.MergeObserve
 }
 
 // GateCovers reports whether the merge gate covers a project: one whose merge is always or auto.
@@ -77,7 +104,7 @@ func (b *Inbox) GateJudge(ctx context.Context, src GateSource, ref forge.IssueRe
 		return nil, err
 	}
 	in.Level, in.BaseBranch, in.ProtectedExtra = level, p.BaseBranch, p.ProtectedPathsExtra
-	out := &GateJudgment{Level: level}
+	out := &GateJudgment{Level: level, Base: p.BaseBranch}
 	if in.Done != nil {
 		out.CR, out.SHA = in.Done.CR, in.Done.SHA
 	}
@@ -89,6 +116,12 @@ func (b *Inbox) GateJudge(ctx context.Context, src GateSource, ref forge.IssueRe
 		switch v.Need {
 		case gate.NeedNothing:
 			out.Merge, out.Reason, out.Unread = v.Merge, v.Reason, r.unread
+			if v.Merge && v.Basis != nil {
+				out.Basis = *v.Basis
+				if n, ok := in.Review.ReviewAnswer(); ok {
+					out.Review = GateReview{Blocking: n, Floor: in.Review.Floor, Critical: in.Review.Critical, Single: in.Review.Single}
+				}
+			}
 			return out, nil
 		case gate.NeedChange:
 			in.Change, err = r.change(ctx, in.Done.CR)
@@ -106,6 +139,56 @@ func (b *Inbox) GateJudge(ctx context.Context, src GateSource, ref forge.IssueRe
 		}
 	}
 	return nil, fmt.Errorf("the gate's judgment of %s asks for more reads than there are", refString(ref))
+}
+
+// detailMax is how many characters of a forge's refusal the gate keeps.
+const detailMax = 200
+
+// oneLine is s on one line of at most detailMax characters, without control characters: what a forge said, kept
+// short enough to show beside a reason.
+func oneLine(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if r := []rune(s); len(r) > detailMax {
+		s = string(r[:detailMax-1]) + "…"
+	}
+	return s
+}
+
+// GateMerge judges the done issue ref afresh at level, and merges its change request with m, the inbox token's
+// client, when every condition of the gate holds (ADR-089). Nothing kept of earlier reads is used: the thread and
+// every read of the forge are made again, so what src.Reads holds is neither read nor replaced. The merge is the one
+// a person presses: at the commit of the done post, with a draft marked ready first, and with the issue left alone.
+//
+// It returns the judgment, with Merged set when the forge merged. A forge that refuses makes it a hold: gate.Pushed
+// when the head moved in between, gate.Refused with what the forge said in Detail, and gate.Forbidden for a token
+// that may not merge. Anything else that went wrong is an error. When it was the merge itself that failed, the
+// judgment to merge comes back with the error: the forge may have merged all the same, and the caller can ask it.
+func (b *Inbox) GateMerge(ctx context.Context, src GateSource, m forge.Merges, ref forge.IssueRef, level config.Merge) (*GateJudgment, error) {
+	if m == nil {
+		return nil, fmt.Errorf("no client merges on %s", forgeName(ref.Kind()))
+	}
+	src.Reads = nil
+	j, err := b.GateJudge(ctx, src, ref, level, "")
+	if err != nil || !j.Merge {
+		return j, err
+	}
+	err = m.MergeChangeRequest(ctx, ref.Owner, ref.Repo, j.CR, j.SHA)
+	var nm *forge.NotMergeableError
+	switch {
+	case err == nil:
+		j.Merged = true
+		return j, nil
+	case errors.Is(err, forge.ErrHeadMoved):
+		j.Reason = gate.Pushed
+	case errors.As(err, &nm):
+		j.Reason, j.Detail = gate.Refused, oneLine(nm.Reason)
+	case errors.Is(err, forge.ErrForbidden):
+		j.Reason = gate.Forbidden
+	default:
+		return j, err
+	}
+	j.Merge, j.Basis, j.Review = false, gate.Basis{}, GateReview{}
+	return j, nil
 }
 
 // gateThread is the part of the gate's input that comes from the issue's thread.

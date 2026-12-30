@@ -802,6 +802,7 @@ projects:
 - 待ちと完了のプッシュ通知が届く。通知を押すと、そのissueが開く
 - 計画の承認待ちの通知には「承認」のボタンが付き、アプリを開かずに承認の語を返答する。通知を受けた後に計画が出し直されていれば、承認せずにそのことを知らせる
 - 完了の通知には「マージ」のボタンが付き、アプリでマージの確認のダイアログが開く
+- 関門がPR/MRをマージしたときにも、通知が1通届く（「マージの関門」の節）。ボタンは無く、押すとそのissueが開く
 
 通知は受信箱のサービスがFCMで送る。Telegramの通知はエージェントが送るので、両方を設定すれば両方に届く。通知に載るのは、issueの参照、待ちの理由、タイトルだけで、質問の本文は載らない。これらはGoogleのサーバーを通る。家のWi-Fiの外では、通知は届いても、アプリからWeb表示は開けない。
 
@@ -888,7 +889,7 @@ agent:
 
 ### CIのあとの判定役の実行
 
-プロジェクトの `merge` は、PRやMRを、人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` のどれかである（ADR-089）。キーが無ければ `never` で、そのプロジェクトの動きは変わらない。値は `config.yaml` からだけ読み、受信箱のWeb表示からは変えられない。マージする部分は、この版にはまだ無い。今は、`always` と `auto` が、ここに書く判定役の実行と、次の節の関門の判定の記録を始めるだけである。マージは人が行う。
+プロジェクトの `merge` は、PRやMRを、人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` のどれかである（ADR-089）。キーが無ければ `never` で、そのプロジェクトの動きは変わらない。値は `config.yaml` からだけ読み、受信箱のWeb表示からは変えられない。`always` と `auto` のプロジェクトでは、ここに書く判定役の実行と、次の節の関門が動く。関門は、条件が全部そろったPR/MRをマージする。`merge_observe: true` を書いたプロジェクトでは、関門は判定を記録するだけで、マージしない。初めは、`merge_observe: true` を書いて始めることを勧める。
 
 ```yaml
 projects:
@@ -929,9 +930,16 @@ agent:
   review: { model: opus, effort: high }
 ```
 
-### 関門の判定の記録
+### マージの関門
 
-受信箱のサービスは、`merge` が `always` か `auto` のプロジェクトの完了のissueを、関門で判定する（ADR-089）。この版の関門は、マージしない。判定を記録し、受信箱のWeb表示に理由を出すだけである。`merge_observe` を書いていないプロジェクトでも同じである。マージは、今までどおり人が行う。記録を見てから、関門に任せるプロジェクトを選べる。
+受信箱のサービスは、`merge` が `always` か `auto` のプロジェクトの完了のissueを、関門で判定する（ADR-089）。条件が全部そろったPR/MRを、関門は受信箱のトークンでマージする。プロジェクトに `merge_observe: true` を書くと、関門はマージしない。判定を記録し、受信箱のWeb表示に理由を出すだけである。人は、どちらのときも、今までどおりマージできる。初めは `merge_observe: true` で動かし、記録を見てから、関門に任せるプロジェクトを選ぶことを勧める。
+
+```yaml
+projects:
+  - ref: gh:you/app
+    merge: auto
+    merge_observe: true   # 記録だけ。外すと、関門がマージする
+```
 
 関門は、`inbox.refresh_interval` ごとに判定する。Web表示を開いていなくても判定する。そのとき、次のものを、受信箱のトークンでフォージから読む。
 
@@ -944,24 +952,28 @@ agent:
 
 issueのコメントから使うのは、エージェントの完了のマーカーと、判定役のマーカーだけである。コメントの文、PR/MRの題と説明、差分の中身は、判断に使わない。
 
-Web表示の1件の画面は、プロジェクトの段階と、関門がマージしない理由を示す。マージのボタンは、今までどおり押せる。条件の全部を満たす変更には、記録だけにしていることを示す（理由 `observe`）。
+Web表示の1件の画面は、プロジェクトの段階と、関門がマージしない理由を示す。マージのボタンは、今までどおり押せる。`merge_observe` のプロジェクトで条件の全部を満たす変更には、記録だけにしていることを示す（理由 `observe`）。フォージがマージを断ったときは、フォージの答えを1行で添える。
 
 関門がマージしない理由は、次のとおりである。先に当たったものが1つ出る。
 
 | 理由 | 意味 |
 |---|---|
-| `stopped` | `inbox.merge_gate.enabled` が `false` である |
+| `stopped` | 関門が止まっている。`inbox.merge_gate.enabled` が `false` であるか、止める操作を受けたか、関門の状態のファイルを読めない |
 | `shared_inbox` | `inbox.auth` にグループを書いた、共有の受信箱である |
-| `observe` | 条件は全部そろっている。関門は記録だけをする |
+| `observe` | 条件は全部そろっている。`merge_observe` のプロジェクトなので、関門は記録だけをする |
+| `daily_limit` | 条件は全部そろっている。そのプロジェクトで関門が直近の24時間にマージした件数が、`inbox.merge_gate.max_per_day` に達している |
+| `base_pending` | 条件は全部そろっている。そのプロジェクトで、関門の前のマージの後の、統合先のCIが終わっていない。同じ回にほかの変更をマージしたときも、これになる |
+| `refused` | 条件は全部そろったが、フォージがマージを断った。保護の規則が承認を求めているときなどである。フォージの答えを添える |
+| `forbidden` | 受信箱のトークンに、マージする権限が無い |
 | `no_change_request` | 完了の投稿のマーカーに、PR/MRの番号かコミットが無い |
 | `edited` | 完了の投稿か判定役のコメントを、エージェントでも信頼済みの人でもない人が編集している |
 | `instruction` | 完了のあとに、信頼済みの人のコメントがある |
-| `pushed` | エージェントのものでないコミットがある。または、完了のあとにコミットが増えている |
+| `pushed` | エージェントのものでないコミットがある。または、完了のあとにコミットが増えている。マージの直前にheadが変わったときも、これになる |
 | `not_open` | PR/MRがopenでない |
 | `wrong_base` | PR/MRの宛先が、プロジェクトの `base_branch` でない |
 | `conflict` | 統合先のブランチと衝突している |
 | `computing` | フォージが、衝突の有無を計算している |
-| `unreadable` | PR/MRの状態、変更したファイルの一覧、CIのどれかを読めない。一覧が切り詰められたときと、一覧にファイルが1つも無いときも、これになる |
+| `unreadable` | PR/MRの状態、変更したファイルの一覧、CIのどれかを読めない。一覧が切り詰められたときと、一覧にファイルが1つも無いときも、これになる。マージの呼び出しの応答が届かず、マージできたかを読めないときも、これになる |
 | `ci_pending` | 完了のコミットのCIが終わっていない。GitLabで、失敗を許さないmanualのjobを人が始めていないときも、これになる |
 | `ci_failed` | 完了のコミットのCIが失敗している。取り消されたCIも、これになる |
 | `no_ci` | 成功したCIが無く、`verify_command` が通った印も無い |
@@ -1015,22 +1027,82 @@ Web表示の1件の画面は、プロジェクトの段階と、関門がマー�
 
 パスは、リポジトリの頭からの全体に合わせる。`**` は階層をまたいで合う。`*` と `?` は、1つの階層の中で合う。`*` と `?` のどちらも無いパスは、そのファイルと、その名前のディレクトリの下の全部に合う。名前を変えたファイルは、前の名前か後の名前のどちらかが `human_paths` に当たれば、人がマージする。`free_paths` には、両方の名前が当たるときにだけ当たる。
 
+#### 関門のマージ
+
+条件が全部そろうと、関門は、完了の投稿のコミットを指定して、PR/MRをマージする。マージの直前には、覚えた値を使わずに、issueとフォージを全部読み直す。マージのしかたは、受信箱の「マージ」のボタンと同じである。issueのラベルとコメントには触らない。
+
+関門は、マージを次のように抑える。
+
+- 1つのプロジェクトで、1回に1件だけマージする。マージの後は、統合先に入ったコミットのCIが全部終わるまで、そのプロジェクトの次のマージを待つ（理由 `base_pending`）。CIが1つも現れないときは、10分で次に進む。fast-forwardでマージするリポジトリでは、マージのたびに10分待つ。統合先のCIが失敗で終わると、次の変更は理由 `base_red` で人に回る
+- 1つのプロジェクトで、直近の24時間にマージする件数は、`inbox.merge_gate.max_per_day`（既定は10）までである（理由 `daily_limit`）。人が押したマージは数えない
+- フォージがマージを断ったときは、理由 `refused` と、フォージの答えを出す。もう一度試すのは、10分後か、issueが変わったときである
+
+マージしたPR/MRには、関門が記録のコメントを1つ書く。issueには何も書かない。コメントを書けなくても、マージは取り消さない。コメントの言語は、`comments.language` に従う。
+
+```markdown
+### 関門がマージした
+
+Switchboardのマージの関門が、このプルリクエストをマージした。人はマージを押していない。関門の条件は、全部そろっていた。
+
+- 段階: `auto`
+- コミット: `1f3c9ab52c0e4d7a9b1c3e5f7a9b1c3d5e7f9a1b`
+- ルール: プロジェクトのルールの範囲に収まっている
+- 大きさ: 3ファイル、42行
+- 判定役: `blocking=0 floor=no critical=no single=yes`
+- CI: 2件のチェックが通った
+```
+
+関門のマージは、次の所で分かる。
+
+- 受信箱のWeb表示のトースト。1回のマージにつき1回出る
+- プッシュ通知。`inbox.notify.fcm` を設定していれば、1回のマージにつき1通届く。ボタンは無い
+- `switchboard inbox gate status` の `merged` の行
+- 監査ログの `gate.merged`。記録のコメントを書けなかったときは、`gate.comment_failed` も残る
+
+受信箱のトークンの持ち主が、ブランチの保護の規則を越えられる設定では、関門のマージも規則を越える。人が押すマージと同じ呼び出しのためである。規則を守らせたいリポジトリでは、規則を管理者にも適用する。承認を必須にした規則で、関門のマージが断られるかは、実物では確かめていない（`docs/ROADMAP.md` のV75）。
+
+#### 関門を止める
+
+関門は、2つの方法で止められる。受信箱のWeb表示の設定の画面にある「関門を止める」のボタンと、受信箱のサービスの端末の `switchboard inbox gate stop` である。ボタンは、管理者にだけ見える。端末のコマンドは、設定ファイルを読まないので、設定ファイルに誤りがあるときにも使える。止めると、関門は、どのプロジェクトでも判定とマージをしなくなる。動いている受信箱のサービスは、次のマージの前に、止めた印を読む。止めた印は状態ディレクトリの `inbox/gate.json` にあり、受信箱のサービスを再起動しても残る。人が押すマージは、止まっている間も今までどおりである。
+
+再開は、受信箱のサービスの端末の `switchboard inbox gate resume` だけで行う。Web表示とAPIには、再開の操作が無い。Web表示が乗っ取られても、関門を広げられないようにするためである。
+
+```console
+$ switchboard inbox gate stop
+the merge gate is stopped: it merges and judges nothing, in any project, until switchboard inbox gate resume
+$ switchboard inbox gate resume
+the merge gate runs again: a running inbox service judges and merges from its next listing
+```
+
+`inbox/gate.json` を読めないときも、関門は止まる。`switchboard inbox gate status` が、ファイルの場所を示す。ファイルを直すと、関門は動き出す。関門のマージの記録をこのファイルに書けなかったときも、関門は止まる。理由は、受信箱のサービスのログに出る。原因を直してから、受信箱のサービスを再起動する。
+
+設定で止めることもできる。`inbox.merge_gate.enabled` を `false` にすると、関門は、判定、記録、マージをやめる。この設定と `max_per_day` は、受信箱のサービスを再起動したときに効く。`inbox.auth` にグループを書いた共有の受信箱でも、関門は動かない。
+
+```yaml
+inbox:
+  merge_gate: { enabled: false }
+```
+
 #### 記録を見る
 
-関門は、判定が変わるたびに、状態ディレクトリの `inbox/gate-observe.jsonl` に1行を足す。1行は、時刻、issue、PR/MRの番号、コミット、段階、判定、理由を持つ。issueとPR/MRの文は持たない。同じことを、監査ログにも `gate.hold` として残す。
+関門は、判定が変わるたびに、状態ディレクトリの `inbox/gate-observe.jsonl` に1行を足す。1行は、時刻、issue、PR/MRの番号、コミット、段階、判定、理由を持つ。issueとPR/MRの文は持たない。同じことを、監査ログにも `gate.hold` として残す。関門がマージしたときの行は、`merged` を持つ。
 
-`switchboard inbox gate status` は、関門が動いているか、関門の対象のプロジェクト、記録の件数を示す。設定と状態ディレクトリだけを読む。
+`switchboard inbox gate status` は、関門が動いているか、関門の対象のプロジェクト、関門が直近の7日にマージしたPR/MR、記録の件数を示す。設定と状態ディレクトリだけを読む。
 
 ```console
 $ switchboard inbox gate status
-gate: on, recording only (this version of switchboard merges nothing by itself)
+gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
   as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
 projects:
-  gh:you/app  auto  merge_observe
+  gh:you/app   auto    merge_observe
+  gh:you/site  always
+merged: 1 change request(s) within 24 hours, 2 within 7 days
+  gh:you/site#31  #32  9d2e7c1  always  2026-12-27 21:40
+  gh:you/site#40  #41  4b8a0f3  always  2026-12-30 09:12
 records: 14 verdict(s) of 9 commit(s) in /home/you/.local/state/switchboard/inbox/gate-observe.jsonl
 ```
 
-`switchboard inbox gate report` は、記録を、PR/MRのその後と並べて示す。1つのコミットが1行である。関門が一度でも `merge` と判定したコミットは、`merge` として並べる。それ以外のコミットは、最後の判定を並べる。PR/MRの今の状態は、受信箱のトークンでフォージから読む。`--json` を付けると、同じ行をJSONで出す。
+`switchboard inbox gate report` は、記録を、PR/MRのその後と並べて示す。1つのコミットが1行である。関門がマージしたコミットは、`merged by the gate` として並べる。関門が一度でも `merge` と判定したコミットは、`merge` として並べる。記録だけのプロジェクトで、関門がマージしたはずのコミットである。それ以外のコミットは、最後の判定を並べる。PR/MRの今の状態は、受信箱のトークンでフォージから読む。`--json` を付けると、同じ行をJSONで出す。
 
 ```console
 $ switchboard inbox gate report
@@ -1042,14 +1114,7 @@ gh:you/app#54  #55     c90b3f0  auto   merge              merged after more comm
 gh:you/app: 3 commits judged; the gate would have merged 2 (1 merged as judged, 1 merged after more commits) and held 1
 ```
 
-`SINCE` は、PR/MRのその後である。`merged as judged` は、人がそのコミットのままマージしたことを示す。`merged after more commits` は、コミットが足されてからマージされたことを示す。関門が `merge` と判定したのに、コミットが足されたか、マージされずに閉じられた変更は、関門がマージしていたら直しが要った変更である。この数を見て、関門に任せるかを決める。
-
-`inbox.merge_gate.enabled` を `false` にすると、関門は、判定と記録をやめる。この設定は、受信箱のサービスを再起動したときに効く。`inbox.auth` にグループを書いた共有の受信箱でも、関門は動かない。
-
-```yaml
-inbox:
-  merge_gate: { enabled: false }
-```
+`SINCE` は、PR/MRのその後である。`merged as judged` は、そのコミットのままマージされたことを示す。`merged after more commits` は、コミットが足されてからマージされたことを示す。関門が `merge` と判定したのに、コミットが足されたか、マージされずに閉じられた変更は、関門がマージしていたら直しが要った変更である。この数を見て、関門に任せるかを決める。関門がマージしたコミットのあるプロジェクトでは、最後の行が `the gate merged 1, would have merged 2` のように、2つを分けて数える。
 
 ### 利用上限とクオータ
 

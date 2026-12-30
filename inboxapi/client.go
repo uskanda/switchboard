@@ -75,6 +75,12 @@ func (c *Client) CancelAutoMerge(ctx context.Context, ref string) error {
 	return c.do(ctx, http.MethodPost, "/v1/automerge/cancel", CancelAutoMergeRequest{Ref: ref}, nil)
 }
 
+// StopGate stops the merge gate of the inbox service: it merges and judges nothing until it is resumed on the
+// service's host (switchboard inbox gate resume). Stopping a gate that is stopped is no error.
+func (c *Client) StopGate(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/gate/stop", nil, nil)
+}
+
 // RegisterDevice adds an app's FCM token to the devices the inbox service sends push notifications to.
 func (c *Client) RegisterDevice(ctx context.Context, token string) error {
 	return c.do(ctx, http.MethodPost, "/v1/devices", RegisterDeviceRequest{Token: token}, nil)

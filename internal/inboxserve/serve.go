@@ -95,6 +95,8 @@ type Server struct {
 	Devices Registry
 	// Observer, when set, gets every listing read from the forges, in order. Watch keeps them read with no page.
 	Observer Observer
+	// GateNotify, when set, is told of each change request the merge gate merged.
+	GateNotify GateNotifier
 	// Auth, when set (inbox.auth), logs people in with GitLab and refuses every request without a live session but
 	// those under /v1/auth/ (issue #15). GitLab is the base URL people log in on, for the app's WebView.
 	Auth   *webauth.Auth
@@ -235,6 +237,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.CI != nil {
 		routes["/v1/merge-status"] = route{http.MethodGet, s.mergeStatus}
 	}
+	if s.Gate != nil && s.Gate.State != nil {
+		// Only the stop: the gate is resumed on the host, never over the API (ADR-089).
+		routes["/v1/gate/stop"] = route{http.MethodPost, s.gateStop}
+	}
 	rt := routes[r.URL.Path]
 	r, ok := s.authorize(w, r)
 	if !ok {
@@ -331,8 +337,10 @@ func offer(ch chan *inboxapi.Inbox, in *inboxapi.Inbox) {
 }
 
 func same(a, b *inboxapi.Inbox) bool {
-	x, _ := json.Marshal(inboxapi.Inbox{Items: a.Items, Errors: a.Errors, Relay: a.Relay, AutoMergeResults: a.AutoMergeResults, GateState: a.GateState})
-	y, _ := json.Marshal(inboxapi.Inbox{Items: b.Items, Errors: b.Errors, Relay: b.Relay, AutoMergeResults: b.AutoMergeResults, GateState: b.GateState})
+	x, _ := json.Marshal(inboxapi.Inbox{Items: a.Items, Errors: a.Errors, Relay: a.Relay, AutoMergeResults: a.AutoMergeResults,
+		GateState: a.GateState, GateResults: a.GateResults})
+	y, _ := json.Marshal(inboxapi.Inbox{Items: b.Items, Errors: b.Errors, Relay: b.Relay, AutoMergeResults: b.AutoMergeResults,
+		GateState: b.GateState, GateResults: b.GateResults})
 	return string(x) == string(y)
 }
 
@@ -461,7 +469,10 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	s.followDetail(out)
 	if d.Done {
 		out.AutoMerge = s.autoMergeOf(out.Ref)
-		out.Gate = s.gateOf(s.gateJudger(), out.Ref)
+		if gj := s.gateJudger(); gj != nil {
+			_, stopped := s.gateState()
+			out.Gate = s.gateOf(gj, stopped, out.Ref)
+		}
 	}
 	if sess := SessionFrom(r.Context()); s.Users != nil && sess != nil {
 		t := s.Users.trusted(sess, ref.Kind())

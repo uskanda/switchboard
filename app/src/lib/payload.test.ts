@@ -29,6 +29,19 @@ describe("routeOf", () => {
     expect(routeOf("merge", done)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2312?action=merge" });
   });
 
+  // A merge the gate made (ADR-089): the body the inbox service sends, with the level of the project's merge.
+  const merged = { ref: "gh:o/r#12", state: "merged", since: "2026-11-02T09:30:00Z", change_number: 9, change_sha: "abc", level: "auto" };
+
+  it("reads the notification of a merge the gate made", () => {
+    expect(payloadOf({ body: JSON.stringify(merged) })).toEqual(merged);
+  });
+
+  it("opens the issue on a merge the gate made, and never the merge dialog", () => {
+    expect(routeOf("expo.modules.notifications.actions.DEFAULT", merged)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2312" });
+    expect(routeOf("merge", merged)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2312" });
+    expect(routeOf("approve", merged)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2312" });
+  });
+
   it("opens the plan instead of approving it while the WUI asks for a login", () => {
     expect(routeOf("approve", plan, true)).toEqual({ kind: "open", path: "/issue/gh%3Ao%2Fr%2320" });
   });

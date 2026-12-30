@@ -118,8 +118,9 @@ func (e *NotMergeableError) Error() string {
 // Is makes errors.Is(err, ErrNotMergeable) true.
 func (e *NotMergeableError) Is(target error) bool { return target == ErrNotMergeable }
 
-// Merges merges change requests. It is kept apart from Forge: the agent never merges, and the inbox service calls it
-// with the inbox token when the person presses the merge button, so the merge is the person's own (ADR-043).
+// Merges merges change requests. It is kept apart from Forge: the agent never merges. The inbox service calls it
+// with the inbox token when the person presses the merge button, so the merge is the person's own (ADR-043), and when
+// its merge gate merges a change request that meets every condition, in a project whose settings entrust it (ADR-089).
 type Merges interface {
 	// MergeChangeRequest marks the pull request (merge request) number of owner/repo ready when it is a draft and
 	// merges it, only while its head is sha. It returns ErrHeadMoved when the head is another commit, a

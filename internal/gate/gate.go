@@ -129,15 +129,50 @@ type Input struct {
 }
 
 // Verdict is what the gate decides: to merge, or not to and why. Need, when set, is the read Judge must be given
-// before it can decide; Merge and Reason are then empty.
+// before it can decide; Merge and Reason are then empty. Basis is set with Merge.
 type Verdict struct {
 	Merge  bool
 	Reason string
 	Need   Need
+	Basis  *Basis
+}
+
+// How the project's rules bore on a change the gate merges, in Basis.Rules.
+const (
+	RulesNotAsked = "not_asked" // the level is always: the rules are not read
+	RulesAbsent   = "absent"    // the base branch has no rules file
+	RulesWithin   = "within"    // the change is within the rules
+	RulesFree     = "free"      // every file is one of free_paths
+)
+
+// Basis is what a merge verdict rests on, for the record the gate leaves: how the rules bore on the change, the
+// files and lines it changes, the checks of its commit that ended in success, and whether, with none, the done is
+// one the agent verified. It holds counts and fixed words, and no text of the change.
+type Basis struct {
+	Rules    string
+	Files    int
+	Lines    int
+	Passed   int
+	Verified bool
 }
 
 func hold(reason string) Verdict { return Verdict{Reason: reason} }
 func need(n Need) Verdict        { return Verdict{Need: n} }
+
+// merge is the verdict to merge in, which rests on the rules as said.
+func merge(in Input, rules string) Verdict {
+	b := &Basis{Rules: rules, Files: len(in.Files.Set.Files)}
+	for _, f := range in.Files.Set.Files {
+		b.Lines += f.Added + f.Removed
+	}
+	for _, c := range in.Checks.List {
+		if c.Done && c.Conclusion == forge.Success {
+			b.Passed++
+		}
+	}
+	b.Verified = b.Passed == 0
+	return Verdict{Merge: true, Basis: b}
+}
 
 // Judge decides on in. A condition that is not met holds the change; nothing in in can make up for it. Whatever
 // could not be read, or is not one of its fixed values, holds the change too.
@@ -235,10 +270,11 @@ func Judge(in Input) Verdict {
 		return hold(Unattended)
 	}
 	if in.Level == config.MergeAlways {
-		return Verdict{Merge: true}
+		return merge(in, RulesNotAsked)
 	}
 
 	// The conditions of auto: the project's rules, and what the review says of the change.
+	by := RulesAbsent
 	switch ru := in.Rules; {
 	case ru == nil:
 		return need(NeedRules)
@@ -252,8 +288,9 @@ func Judge(in Input) Verdict {
 		}
 		if free {
 			// Every file is one the project counts as not critical: the review's view of the change is not asked for.
-			return Verdict{Merge: true}
+			return merge(in, RulesFree)
 		}
+		by = RulesWithin
 	}
 	switch {
 	case r.Critical != marker.No:
@@ -261,7 +298,7 @@ func Judge(in Input) Verdict {
 	case r.Single != marker.Yes:
 		return hold(NotSingle)
 	}
-	return Verdict{Merge: true}
+	return merge(in, by)
 }
 
 // ciReason is why the checks of the done commit hold the change, "" when they do not. A check passes when it ended

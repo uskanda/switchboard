@@ -43,12 +43,20 @@ export type Item = {
 
 /**
  * Gate is what the merge gate decided on the change request of a done issue: the level of the project's merge, the
- * verdict, the reason it does not merge (a code such as ci_pending), and when it judged.
+ * verdict ("merge" once the gate merged it), the reason it does not merge (a code such as ci_pending), and when it
+ * judged. detail, on the reason refused, is what the forge answered: the forge's words, never the service's.
  */
-export type Gate = { level: string; verdict: "merge" | "hold" | (string & {}); reason?: string; at: string };
+export type Gate = { level: string; verdict: "merge" | "hold" | (string & {}); reason?: string; detail?: string; at: string };
 
-/** GateState is the state of the merge gate as a whole: whether it runs, and why not ("config" or "shared_inbox"). */
+/**
+ * GateState is the state of the merge gate as a whole: whether it runs, and why not: "config", "shared_inbox",
+ * "manual" (someone stopped it, on this page or on the host) or "state" (the service cannot read or write what it
+ * keeps of the gate).
+ */
 export type GateState = { running: boolean; stopped?: string };
+
+/** GateResult is a change request the merge gate merged within the last day: the issue, the change, the commit. */
+export type GateResult = { ref: string; number: number; sha: string; level: string; at: string };
 
 /** gateReason says why the merge gate does not merge, in a sentence; a reason it does not know shows as it came. */
 export function gateReason(lang: Lang, reason: string | undefined): string {
@@ -289,6 +297,8 @@ export type Inbox = {
   auto_merge_results?: AutoMergeResult[];
   /** The state of the merge gate, when a project is one it covers. */
   gate_state?: GateState;
+  /** The change requests the merge gate merged within the last day, oldest first. */
+  gate_results?: GateResult[];
 };
 
 export type Detail = {
@@ -513,6 +523,13 @@ export async function merge(ref: string, sha: string): Promise<{ autoMerge: bool
   });
   return { autoMerge: out?.code === "auto_merge_pending" };
 }
+
+/**
+ * stopGate stops the merge gate: it merges and judges nothing, in any project, until it is resumed on the host of the
+ * inbox service. There is no call that resumes it.
+ */
+export const stopGate = () =>
+  call<void>("/api/gate/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
 
 /** cancelAutoMerge cancels the merge the inbox service waits to make on the issue; not_found when there is none. */
 export const cancelAutoMerge = (ref: string) =>

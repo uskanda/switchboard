@@ -806,6 +806,7 @@ The Android app in `app/` opens the web inbox in a WebView. Its pages are the we
 - Push notifications arrive for waiting and done issues. Tapping a notification opens that issue
 - A notification of a plan waiting for approval has an "Approve" button, which replies with the approval word without opening the app. If the plan was posted again after the notification arrived, the app does not approve and tells you so
 - A done notification has a "Merge" button, which opens the merge confirmation dialog in the app
+- When the merge gate merges a PR/MR, one notification arrives too (see "The merge gate"). It has no button, and pressing it opens the issue
 
 The inbox service sends the notifications through FCM. Telegram notifications come from the agent, so if you set up both, you get both. A notification carries only the issue reference, the wait reason, and the title, never the text of the question. These pass through Google's servers. Away from your home Wi-Fi, notifications still arrive, but the app cannot open the web inbox.
 
@@ -892,7 +893,7 @@ agent:
 
 ### The review run after the CI
 
-A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. The part that merges is not in this version yet. For now, `always` and `auto` start the review run described here and the record of the merge gate in the next section, and a person still merges.
+A project's `merge` says how far its PRs and MRs may be merged without a person: `always`, `auto`, or `never` (ADR-089). Without the key, the value is `never`, and nothing changes for the project. The key is read from `config.yaml` only; the web inbox cannot change it. In an `always` or `auto` project, the review run described here and the merge gate of the next section run. The gate merges a PR/MR that meets every condition. In a project that sets `merge_observe: true`, the gate only records its verdict and does not merge. Start with `merge_observe: true`.
 
 ```yaml
 projects:
@@ -933,9 +934,16 @@ agent:
   review: { model: opus, effort: high }
 ```
 
-### The record of the merge gate
+### The merge gate
 
-The inbox service judges the done issues of the projects whose `merge` is `always` or `auto` with the merge gate (ADR-089). In this version the gate merges nothing: it records its verdict and shows the reason in the web inbox, whether or not the project sets `merge_observe`. A person still merges. The record lets you choose the projects to entrust to the gate later.
+The inbox service judges the done issues of the projects whose `merge` is `always` or `auto` with the merge gate (ADR-089). The gate merges a PR/MR that meets every condition, with the inbox token. In a project that sets `merge_observe: true`, the gate records its verdict and shows the reason in the web inbox, and does not merge. A person can still merge in both cases. Start a project with `merge_observe: true`, read the record, then choose the projects to entrust to the gate.
+
+```yaml
+projects:
+  - ref: gh:you/app
+    merge: auto
+    merge_observe: true   # record only; without it, the gate merges
+```
 
 The gate judges every `inbox.refresh_interval`, also while no web page is open. It reads these from the forge with the inbox token:
 
@@ -948,24 +956,28 @@ The gate does not read every kind of CI. On GitHub it reads the jobs of GitHub A
 
 Of the issue's comments, the gate uses only the markers of the agent's done post and of the review note. It does not use the text of a comment, the title and description of the PR/MR, or the content of the diff.
 
-The page of one issue in the web inbox shows the project's level and the reason the gate does not merge. The merge button stays as it was. A change that meets every condition is shown as recorded only (reason `observe`).
+The page of one issue in the web inbox shows the project's level and the reason the gate does not merge. The merge button stays as it was. In a `merge_observe` project, a change that meets every condition is shown as recorded only (reason `observe`). When the forge refused the merge, the page adds the forge's answer on one line.
 
 The gate gives one of these reasons, the first that applies:
 
 | Reason | Meaning |
 |---|---|
-| `stopped` | `inbox.merge_gate.enabled` is `false` |
+| `stopped` | The gate is stopped: `inbox.merge_gate.enabled` is `false`, someone stopped it, or its state file cannot be read |
 | `shared_inbox` | The inbox is shared: `inbox.auth` names groups |
-| `observe` | Every condition is met. The gate only records |
+| `observe` | Every condition is met. The project sets `merge_observe`, so the gate only records |
+| `daily_limit` | Every condition is met. The gate merged `inbox.merge_gate.max_per_day` change requests in the project within the last 24 hours |
+| `base_pending` | Every condition is met. The CI of the base branch has not ended since the gate's previous merge in the project. A change the gate passed over because it merged another one in the same round gets this reason too |
+| `refused` | Every condition was met, but the forge refused the merge, for example because a protection rule asks for an approval. The forge's answer is shown with it |
+| `forbidden` | The inbox token may not merge |
 | `no_change_request` | The marker of the done post names no PR/MR or no commit |
 | `edited` | The done post or the review note was edited by someone who is neither the agent nor a trusted person |
 | `instruction` | A trusted person commented after the done post |
-| `pushed` | A commit is not the agent's, or commits were added after the done post |
+| `pushed` | A commit is not the agent's, or commits were added after the done post. A head that moved just before the merge gets this reason too |
 | `not_open` | The PR/MR is not open |
 | `wrong_base` | The PR/MR does not target the project's `base_branch` |
 | `conflict` | It conflicts with the base branch |
 | `computing` | The forge is still computing whether it conflicts |
-| `unreadable` | The state of the PR/MR, the list of changed files, or the CI could not be read. A list that the forge cut short counts too, and so does a list with no file in it |
+| `unreadable` | The state of the PR/MR, the list of changed files, or the CI could not be read. A list that the forge cut short counts too, and so does a list with no file in it. A merge whose answer did not arrive, so that the gate cannot tell whether it merged, gets this reason too |
 | `ci_pending` | The CI of the done commit has not finished. On GitLab, a manual job that may not fail and that nobody started counts too |
 | `ci_failed` | The CI of the done commit failed. A cancelled check counts too |
 | `no_ci` | No check succeeded, and the done post has no mark that `verify_command` passed |
@@ -1019,22 +1031,82 @@ Every key may be left out. With an unknown key, or a file that is not JSON, the 
 
 A path is matched against the whole path from the root of the repository. `**` crosses directories; `*` and `?` stay within one. A path without `*` and `?` matches that file, and everything under the directory of that name. A person merges a renamed file when either of its names is on `human_paths`; it is on `free_paths` only when both names are.
 
+#### What the gate merges
+
+Once every condition is met, the gate merges the PR/MR at the commit of the done post. Just before the merge it reads the issue and the forge afresh, using nothing it kept. It merges the same way as the inbox's merge button. It touches no label and no comment of the issue.
+
+The gate holds its merges back in three ways.
+
+- It merges one change at a time in one project. After a merge, it waits for all the CI of the commit that landed on the base branch before the next merge in that project (reason `base_pending`). When no CI appears at all, it goes on after 10 minutes. In a repository that merges by fast-forward, it waits 10 minutes after each merge. When the CI of the base branch ends in a failure, the next change goes to a person with the reason `base_red`
+- It merges at most `inbox.merge_gate.max_per_day` change requests (10 by default) in one project within 24 hours (reason `daily_limit`). Merges a person pressed are not counted
+- When the forge refuses the merge, it shows the reason `refused` with the forge's answer. It tries again after 10 minutes, or when the issue changes
+
+On a PR/MR it merged, the gate writes one comment as a record. It writes nothing on the issue. A comment it could not write does not undo the merge. The comment's language follows `comments.language`.
+
+```markdown
+### Merged by the merge gate
+
+Switchboard's merge gate merged this pull request. No person pressed merge: every condition of the gate held.
+
+- Level: `auto`
+- Commit: `1f3c9ab52c0e4d7a9b1c3e5f7a9b1c3d5e7f9a1b`
+- Rules: within the project's rules
+- Size: 3 files, 42 lines
+- Review: `blocking=0 floor=no critical=no single=yes`
+- CI: 2 checks passed
+```
+
+You learn of a merge by the gate in these places.
+
+- A toast in the web inbox, once for each merge
+- A push notification, one for each merge, when `inbox.notify.fcm` is set. It has no button
+- The `merged` lines of `switchboard inbox gate status`
+- `gate.merged` in the audit log. A record comment that could not be written leaves `gate.comment_failed` too
+
+Where the owner of the inbox token may pass the protection rules of a branch, the gate's merge passes them too: it is the same call as a person's merge. In a repository whose rules must hold, apply the rules to administrators as well. Whether a rule that requires an approval refuses the gate's merge has not been checked against a real forge (V75 in `docs/ROADMAP.md`).
+
+#### Stopping the gate
+
+You can stop the gate in two ways: the "Stop the gate" button on the settings page of the web inbox, and `switchboard inbox gate stop` on the host of the inbox service. Only an admin sees the button. The command does not read the configuration file, so it works while that file has an error. Once stopped, the gate neither judges nor merges, in any project. A running inbox service reads the stop before its next merge. The stop is kept in `inbox/gate.json` in the state directory and survives a restart of the inbox service. A person's merge works as before while the gate is stopped.
+
+Only `switchboard inbox gate resume`, on the host of the inbox service, starts the gate again. The web inbox and the API have no way to resume it, so that a web inbox someone took over cannot widen what the gate does.
+
+```console
+$ switchboard inbox gate stop
+the merge gate is stopped: it merges and judges nothing, in any project, until switchboard inbox gate resume
+$ switchboard inbox gate resume
+the merge gate runs again: a running inbox service judges and merges from its next listing
+```
+
+The gate also stops when `inbox/gate.json` cannot be read. `switchboard inbox gate status` names the file. Once the file is put right, the gate runs again. The gate stops too when it could not write the record of a merge to that file; the log of the inbox service says why. Fix the cause, then restart the inbox service.
+
+The configuration can stop the gate as well. With `inbox.merge_gate.enabled` set to `false`, the gate neither judges, records, nor merges. This setting and `max_per_day` take effect when the inbox service restarts. The gate does not run either in an inbox shared with groups (`inbox.auth` names groups).
+
+```yaml
+inbox:
+  merge_gate: { enabled: false }
+```
+
 #### Reading the record
 
-Each time its verdict changes, the gate adds one line to `inbox/gate-observe.jsonl` in the state directory: the time, the issue, the number of the PR/MR, the commit, the level, the verdict, and the reason. The line holds no text of the issue or the PR/MR. The audit log gets the same as `gate.hold`.
+Each time its verdict changes, the gate adds one line to `inbox/gate-observe.jsonl` in the state directory: the time, the issue, the number of the PR/MR, the commit, the level, the verdict, and the reason. The line holds no text of the issue or the PR/MR. The audit log gets the same as `gate.hold`. The line of a merge the gate made carries `merged`.
 
-`switchboard inbox gate status` shows whether the gate runs, the projects it covers, and how many verdicts it recorded. It reads the configuration and the state directory only.
+`switchboard inbox gate status` shows whether the gate runs, the projects it covers, the PRs/MRs it merged within the last 7 days, and how many verdicts it recorded. It reads the configuration and the state directory only.
 
 ```console
 $ switchboard inbox gate status
-gate: on, recording only (this version of switchboard merges nothing by itself)
+gate: on (it merges what meets every condition, at most 10 change requests a day in one project)
   as the configuration file says now: a running inbox service takes inbox.merge_gate and inbox.auth when it starts
 projects:
-  gh:you/app  auto  merge_observe
+  gh:you/app   auto    merge_observe
+  gh:you/site  always
+merged: 1 change request(s) within 24 hours, 2 within 7 days
+  gh:you/site#31  #32  9d2e7c1  always  2026-12-27 21:40
+  gh:you/site#40  #41  4b8a0f3  always  2026-12-30 09:12
 records: 14 verdict(s) of 9 commit(s) in /home/you/.local/state/switchboard/inbox/gate-observe.jsonl
 ```
 
-`switchboard inbox gate report` sets the record beside what became of each PR/MR, one line for each commit. A commit the gate judged `merge` at any time is listed as `merge`; any other commit is listed with its last verdict. It reads the state of the PR/MR now from the forge, with the inbox token. `--json` writes the same rows as JSON.
+`switchboard inbox gate report` sets the record beside what became of each PR/MR, one line for each commit. A commit the gate merged is listed as `merged by the gate`. A commit the gate judged `merge` at any time is listed as `merge`: in a project that only records, it is a commit the gate would have merged. Any other commit is listed with its last verdict. It reads the state of the PR/MR now from the forge, with the inbox token. `--json` writes the same rows as JSON.
 
 ```console
 $ switchboard inbox gate report
@@ -1046,14 +1118,7 @@ gh:you/app#54  #55     c90b3f0  auto   merge              merged after more comm
 gh:you/app: 3 commits judged; the gate would have merged 2 (1 merged as judged, 1 merged after more commits) and held 1
 ```
 
-`SINCE` is what became of the PR/MR. `merged as judged` means a person merged that very commit; `merged after more commits` means commits were added first. A change the gate judged `merge` that then got more commits, or was closed without a merge, is one the gate would have merged too early. Count those before you entrust a project to the gate.
-
-With `inbox.merge_gate.enabled` set to `false`, the gate neither judges nor records. The setting takes effect when the inbox service restarts. It does not run either in an inbox shared with groups (`inbox.auth` names groups).
-
-```yaml
-inbox:
-  merge_gate: { enabled: false }
-```
+`SINCE` is what became of the PR/MR. `merged as judged` means that very commit was merged; `merged after more commits` means commits were added first. A change the gate judged `merge` that then got more commits, or was closed without a merge, is one the gate would have merged too early. Count those before you entrust a project to the gate. For a project with commits the gate merged, the last line counts the two apart, as in `the gate merged 1, would have merged 2`.
 
 ### Usage limits and quotas
 
