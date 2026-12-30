@@ -127,6 +127,15 @@ func (d Dir) WriteJSON(name string, v any) error {
 	return err
 }
 
+// AppendJSON adds v as one line of JSON to name inside the directory, making the file when it is missing.
+func (d Dir) AppendJSON(name string, v any) error {
+	line, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return appendLine(filepath.Join(d.Path, name), line)
+}
+
 // ReadJSON reads name inside the directory into v. It returns os.ErrNotExist (wrapped) when the file is missing.
 func (d Dir) ReadJSON(name string, v any) error {
 	data, err := os.ReadFile(filepath.Join(d.Path, name))

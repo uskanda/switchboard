@@ -20,7 +20,7 @@ type Rules struct {
 	// HumanPaths are the paths whose changes a person merges; FreePaths those the project counts as not critical.
 	HumanPaths []string `json:"human_paths"`
 	FreePaths  []string `json:"free_paths"`
-	// MaxLines and MaxFiles cap the size of a change the gate merges; nil leaves the built-in cap.
+	// MaxLines and MaxFiles cap the size of a change the gate merges; nil sets no cap.
 	MaxLines *int `json:"max_lines"`
 	MaxFiles *int `json:"max_files"`
 	// Notes tell the review run, in the owner's words, what the project counts as critical.
@@ -45,6 +45,11 @@ func Parse(data []byte) (*Rules, error) {
 	for name, n := range map[string]*int{"max_lines": r.MaxLines, "max_files": r.MaxFiles} {
 		if n != nil && *n < 0 {
 			return nil, fmt.Errorf("%s: %s is below 0", Path, name)
+		}
+	}
+	for _, paths := range [][]string{r.HumanPaths, r.FreePaths} {
+		if _, err := Globs(paths, false); err != nil {
+			return nil, err
 		}
 	}
 	return r, nil

@@ -47,10 +47,11 @@ plan:
   approve_word: /ok                   # a trusted comment starting with it approves a plan
 
 inbox:
-  refresh_interval: 30s               # how often inbox serve reads the forges while a web page is open; at least 10s
+  refresh_interval: 30s               # how often inbox serve reads the forges while a web page is open (and with no page open, for push notifications or the merge gate); at least 10s
   # read_mode: adaptive                # adaptive reads the comments of a quiet issue less and less often; always reads every issue each time
   # idle_interval: 30m                 # the longest gap adaptive leaves between reads of a quiet issue; at least refresh_interval
   # project_root: ~/repos              # lets the web inbox add projects, cloned under this directory; off when unset
+  # merge_gate: { enabled: true, max_per_day: 10 } # the merge gate for projects with merge: always or auto; enabled: false stops it, at the next start of inbox serve. This version only records its verdicts, so max_per_day caps nothing yet
   # notify:                            # push notifications to the Android app (app/); off when unset
   #   fcm:
   #     project_id: YOUR_FIREBASE_PROJECT
@@ -99,7 +100,8 @@ projects:
     protected_paths_extra: []
     plan_first: never                 # how agent:ready starts: always (with a plan, as agent:plan), auto (with a plan unless the issue is clear), never (true and false still read as always and never)
     # plan_web_fetch: false           # overrides agent.plan_web_fetch; false keeps WebFetch away from this project's plan runs, as for secret code
-    # merge: never                    # how far PRs/MRs may be merged without a person: always, auto, never. always and auto start a review run after the CI of each done commit (docs/GUIDE.md); only this file sets it
+    # merge: never                    # how far PRs/MRs may be merged without a person: always, auto, never. always and auto start a review run after the CI of each done commit, and the inbox service's merge gate judges their done issues (docs/GUIDE.md); only this file sets it
+    # merge_observe: true             # the merge gate only records its verdicts for this project (switchboard inbox gate report). This version records only, with or without it
     # max_parallel: 1                 # runs of this project at once, within agent.max_parallel; none when unset
     # icon: "🚀"                      # the web inbox's icon: an https:// image URL, an image file (/ or ~/), or one emoji; the forge's avatar when unset
   # - ref: gl:YOUR_GROUP/switchboard-sandbox   # gl:group/project, or gl:group/sub/project

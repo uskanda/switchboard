@@ -23,35 +23,51 @@ type ghJob struct {
 	} `json:"steps"`
 }
 
+type ghRun struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	HTMLURL string `json:"html_url"`
+}
+
+type ghStatus struct {
+	Context     string `json:"context"`
+	State       string `json:"state"`
+	Description string `json:"description"`
+	TargetURL   string `json:"target_url"`
+}
+
 // CommitChecks reads the jobs of the Actions runs of sha (Actions: Read) and its commit statuses (Commit statuses:
-// Read). A run without jobs yet counts as one unfinished check. Check runs of other apps are not read (V35).
+// Read), every page of each. A run without jobs yet counts as one unfinished check. Check runs of other apps are not
+// read (V35).
 func (c *Client) CommitChecks(ctx context.Context, owner, repo, sha string) ([]forge.Check, error) {
-	var runs struct {
-		WorkflowRuns []struct {
-			ID      int64  `json:"id"`
-			Name    string `json:"name"`
-			Status  string `json:"status"`
-			HTMLURL string `json:"html_url"`
-		} `json:"workflow_runs"`
-	}
+	var runs []ghRun
 	q := url.Values{"head_sha": {sha}, "per_page": {"100"}}
-	if _, err := c.do(ctx, http.MethodGet, c.url(fmt.Sprintf("/repos/%s/%s/actions/runs", owner, repo), q), nil, &runs, nil); err != nil {
+	err := wrapped(ctx, c, c.url(fmt.Sprintf("/repos/%s/%s/actions/runs", owner, repo), q), func(p struct {
+		WorkflowRuns []ghRun `json:"workflow_runs"`
+	}) {
+		runs = append(runs, p.WorkflowRuns...)
+	})
+	if err != nil {
 		return nil, err
 	}
 	var checks []forge.Check
-	for _, run := range runs.WorkflowRuns {
-		var jobs struct {
-			Jobs []ghJob `json:"jobs"`
-		}
+	for _, run := range runs {
+		var jobs []ghJob
 		path := fmt.Sprintf("/repos/%s/%s/actions/runs/%d/jobs", owner, repo, run.ID)
-		if _, err := c.do(ctx, http.MethodGet, c.url(path, url.Values{"per_page": {"100"}}), nil, &jobs, nil); err != nil {
+		err := wrapped(ctx, c, c.url(path, url.Values{"per_page": {"100"}}), func(p struct {
+			Jobs []ghJob `json:"jobs"`
+		}) {
+			jobs = append(jobs, p.Jobs...)
+		})
+		if err != nil {
 			return nil, err
 		}
-		if len(jobs.Jobs) == 0 {
+		if len(jobs) == 0 {
 			checks = append(checks, forge.Check{Name: run.Name, Done: false, URL: run.HTMLURL})
 			continue
 		}
-		for _, j := range jobs.Jobs {
+		for _, j := range jobs {
 			ch := forge.Check{Name: run.Name + " / " + j.Name, Done: j.Status == "completed", URL: j.HTMLURL, Job: j.ID}
 			if ch.Done {
 				ch.Conclusion = j.Conclusion
@@ -64,18 +80,17 @@ func (c *Client) CommitChecks(ctx context.Context, owner, repo, sha string) ([]f
 			checks = append(checks, ch)
 		}
 	}
-	var status struct {
-		Statuses []struct {
-			Context     string `json:"context"`
-			State       string `json:"state"`
-			Description string `json:"description"`
-			TargetURL   string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	if _, err := c.do(ctx, http.MethodGet, c.url(fmt.Sprintf("/repos/%s/%s/commits/%s/status", owner, repo, sha), nil), nil, &status, nil); err != nil {
+	var statuses []ghStatus
+	path := fmt.Sprintf("/repos/%s/%s/commits/%s/status", owner, repo, sha)
+	err = wrapped(ctx, c, c.url(path, url.Values{"per_page": {"100"}}), func(p struct {
+		Statuses []ghStatus `json:"statuses"`
+	}) {
+		statuses = append(statuses, p.Statuses...)
+	})
+	if err != nil {
 		return nil, err
 	}
-	for _, s := range status.Statuses {
+	for _, s := range statuses {
 		ch := forge.Check{Name: s.Context, URL: s.TargetURL, Description: s.Description}
 		switch s.State {
 		case "success":
@@ -112,13 +127,16 @@ func (c *Client) ChangeRequestHead(ctx context.Context, owner, repo string, numb
 		Head           struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 	}
 	if _, err := c.do(ctx, http.MethodGet, c.url(fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, repo, number), nil), nil, &pr, nil); err != nil {
 		return nil, err
 	}
 	// mergeable is null while GitHub computes it; dirty is the one mergeable_state that means a conflict.
 	conflict := pr.Mergeable != nil && !*pr.Mergeable && pr.MergeableState == "dirty"
-	st := &forge.ChangeRequestState{State: forge.CROpen, Head: pr.Head.SHA, Conflict: conflict, Computing: pr.Mergeable == nil && !pr.Merged && pr.State == "open"}
+	st := &forge.ChangeRequestState{State: forge.CROpen, Head: pr.Head.SHA, Base: pr.Base.Ref, Conflict: conflict, Computing: pr.Mergeable == nil && !pr.Merged && pr.State == "open"}
 	switch {
 	case pr.Merged:
 		st.State = forge.CRMerged

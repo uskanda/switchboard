@@ -25,6 +25,10 @@ type Check struct {
 	Description string   // what a commit status says about itself
 	FailedSteps []string // the steps of a job that failed
 	Job         int64    // the job whose log CheckLog reads; 0 for a check without a log, such as a commit status
+	// Held marks a job that waits for a person to start it and that its pipeline does not pass without: on GitLab, a
+	// manual job that may not fail. It is Done and Skipped, so the watch of the CI does not wait for it; the merge
+	// gate does.
+	Held bool
 }
 
 // Failed reports whether c finished in a way the agent counts as a CI failure.
@@ -32,11 +36,13 @@ func (c Check) Failed() bool {
 	return c.Done && (c.Conclusion == Failure || c.Conclusion == TimedOut)
 }
 
-// ChangeRequestState is where a change request stands: open, closed or merged, the commit its head is at, and
-// whether it conflicts with its base.
+// ChangeRequestState is where a change request stands: open, closed or merged, the commit its head is at, the
+// branch it targets, and whether it conflicts with that base.
 type ChangeRequestState struct {
 	State string
 	Head  string
+	// Base is the branch the change request targets.
+	Base string
 	// Conflict is true when the forge found that the change request conflicts with its base. It is false while the
 	// forge still computes it, and for a change request that is only behind its base.
 	Conflict bool

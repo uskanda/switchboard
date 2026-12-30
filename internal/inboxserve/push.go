@@ -91,7 +91,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 // listens: the Observer gets every listing. It reads once at the start.
 func (s *Server) Watch(ctx context.Context) {
 	s.subMu.Lock()
-	s.watching = true
+	s.watching++
 	if s.stop == nil {
 		loopCtx, cancel := context.WithCancel(context.Background())
 		s.stop, s.refresh = cancel, make(chan struct{}, 1)
@@ -101,8 +101,8 @@ func (s *Server) Watch(ctx context.Context) {
 	go func() {
 		<-ctx.Done()
 		s.subMu.Lock()
-		s.watching = false
-		if len(s.subs) == 0 && s.stop != nil {
+		s.watching--
+		if len(s.subs) == 0 && s.watching == 0 && s.stop != nil {
 			s.stop()
 			s.stop, s.refresh = nil, nil
 		}

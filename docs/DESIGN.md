@@ -408,7 +408,7 @@ CI設定の変更を止める理由：pushしただけでCIが走るため、CI�
 | `runs/<run-id>/` | 実行ごとのファイル（下記） |
 | `agent.json`、`last.json`、`queued.json` | 動いているエージェントの情報、最後の実行、順番待ち |
 | `locks/` | issueごとのファイルロック |
-| `inbox/` | 受信箱の行番号、自動マージの依頼（`automerge.json`） |
+| `inbox/` | 受信箱の行番号、自動マージの依頼（`automerge.json`）、関門の判定の記録（`gate-observe.jsonl`、ADR-089） |
 
 runごとのファイルは `runs/<run-id>/` に置く。置くファイルは `prompt.md`、`system.md`、`settings.json`、`mcp.json`、`stream.jsonl`、`outcome.json`、`launch.json` などである。保持期間は `agent.retention` で決める（既定720h＝30日、`0` は消さない）。エージェントは起動時と1日ごとに、最後の書き込みから保持期間を過ぎた実行のディレクトリを消す。実行中のもの、書き戻しを待つもの、各issueの記録が指す最新のもの（次の計画の実行がセッションの引き継ぎに使う）は残す。
 
