@@ -312,12 +312,63 @@ func TestTheReviewRunGetsTheNotesOfTheBaseBranch(t *testing.T) {
 	}
 }
 
-func TestAlwaysGivesTheReviewRunNoNotes(t *testing.T) {
+// seedRules puts body on the base branch as the project's merge rules.
+func (w *ciWorld) seedRules(body string) {
+	w.t.Helper()
+	seed := filepath.Join(w.t.TempDir(), "seed")
+	run(w.t, filepath.Dir(seed), "git", "clone", "-q", w.origin, seed)
+	if err := os.MkdirAll(filepath.Join(seed, ".claude"), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seed, ".claude", "merge-rules.json"), []byte(body), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+	run(w.t, seed, "git", "add", ".claude/merge-rules.json")
+	run(w.t, seed, "git", "commit", "-q", "-m", "rules")
+	run(w.t, seed, "git", "push", "-q", "origin", "main")
+}
+
+// A project at always can be lowered to auto by the gate, which then judges by the review's answer to what is
+// critical: so the review run of a project at always reads the notes too, and answers with them.
+func TestAlwaysGivesTheReviewRunTheNotesToo(t *testing.T) {
+	w := newReview(t, config.MergeAlways, "", nil)
+	w.seedRules(`{"notes":["Sending a notification counts as critical."]}`)
+	w.step(2, clean())
+	w.passDone()
+	p := w.file("prompt-2.md")
+	open, end := strings.Index(p, "<notes-"), strings.Index(p, "</notes-")
+	at := strings.Index(p, "- Sending a notification counts as critical.")
+	if open < 0 || at < open || at > end || len(w.reviews()) != 1 {
+		t.Fatalf("reviews=%d; the prompt of merge always does not fence the notes of the base branch:\n%s", len(w.reviews()), p)
+	}
+}
+
+// Without a rules file, a project at always is reviewed as before, with no notes.
+func TestAlwaysWithoutRulesIsReviewedWithoutNotes(t *testing.T) {
 	w := newReview(t, config.MergeAlways, "", nil)
 	w.step(2, clean())
 	w.passDone()
 	if p := w.file("prompt-2.md"); strings.Contains(p, "<notes-") || len(w.reviews()) != 1 {
 		t.Fatalf("reviews=%d; the prompt of merge always:\n%s", len(w.reviews()), p)
+	}
+}
+
+// Rules that cannot be read give no answer at always either: a review that guessed what the owner wrote could pass a
+// change the notes call critical.
+func TestAlwaysWithRulesInAnotherShapeGivesNoAnswer(t *testing.T) {
+	w := newReview(t, config.MergeAlways, "", nil)
+	w.seedRules(`{"notes":"not a list"}`)
+	sha := w.passDone()
+	rs := w.reviews()
+	if len(rs) != 1 {
+		t.Fatalf("reviews = %d", len(rs))
+	}
+	m := rs[0].Marker
+	if _, ok := m.ReviewAnswer(); ok || m.Result != marker.ResultError || m.SHA != sha {
+		t.Fatalf("the note of a review without readable rules = %+v, want result=error and no answer", m)
+	}
+	if w.starts() != 1 {
+		t.Fatalf("starts = %d, want no review run", w.starts())
 	}
 }
 

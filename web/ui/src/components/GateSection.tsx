@@ -3,13 +3,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { ApiError, stopGate, type Inbox } from "@/lib/api";
-import { defineMessages, errorText, useMessages } from "@/lib/i18n";
+import { ApiError, stopGate, type GateDemotion, type Inbox } from "@/lib/api";
+import { dateTimeText } from "@/lib/freshness";
+import { defineMessages, errorText, useLang, useMessages } from "@/lib/i18n";
 import { common } from "@/lib/i18n/common";
 import { useInbox } from "@/lib/inbox";
 import { toast } from "@/lib/toast";
 
-/** messages is the text of the merge gate's section of the settings: its state, the stop and its dialog. */
+/** messages is the text of the merge gate's section of the settings: its state, the stop and its dialog, and the lowered levels. */
 const messages = defineMessages({
   ja: {
     heading: "マージの関門",
@@ -41,6 +42,15 @@ const messages = defineMessages({
     done: "関門を止めました",
     failed: "関門を止められませんでした",
     unreachable: common.ja.unreachable,
+    lowered: "段階の下がったプロジェクト",
+    levels: (configured: string, level: string) => `設定は ${configured}、今は ${level} です。`,
+    never: "関門は、このプロジェクトでマージしません。",
+    /** cause says why the gate lowered a level, by the cause the listing gives; change is "#9" or "!9". */
+    cause: {
+      base_ci: (change: string) => `関門がマージした ${change} の後で、統合先のCIが失敗しました。`,
+      revert: (change: string) => `関門がマージした ${change} が、取り消されました。`,
+    } as Record<string, (change: string) => string>,
+    restore: (command: ReactNode) => <>設定の段階へ戻すには、受信箱のサービスの端末で {command} を実行します。この画面からは戻せません。</>,
   },
   en: {
     heading: "Merge gate",
@@ -70,16 +80,56 @@ const messages = defineMessages({
     done: "The gate is stopped",
     failed: "The gate could not be stopped",
     unreachable: common.en.unreachable,
+    lowered: "Projects with a lowered level",
+    levels: (configured, level) => `Set to ${configured}, now ${level}.`,
+    never: "The gate does not merge in this project.",
+    cause: {
+      base_ci: (change) => `The CI of the base branch failed after the gate merged ${change}.`,
+      revert: (change) => `${change}, which the gate merged, was reverted.`,
+    },
+    restore: (command) => (
+      <>To put it back to the level it is set to, run {command} on the host of the inbox service. This page cannot put it back.</>
+    ),
   },
 });
 
 const code = (text: string) => <code className="font-mono text-mono-sm">{text}</code>;
+
+/** Lowered is one project whose level the gate lowered: the levels, the cause, when, and the command that puts it back. */
+function Lowered({ d }: { d: GateDemotion }) {
+  const t = useMessages(messages);
+  const lang = useLang();
+  const change = `${d.ref.startsWith("gl:") ? "!" : "#"}${d.number}`;
+  const at = new Date(d.at);
+  return (
+    <li className="flex flex-col gap-xs">
+      <p className="break-words font-medium">{d.ref}</p>
+      <p className="break-words">
+        {t.levels(d.configured, d.level)}
+        {d.level === "never" && ` ${t.never}`}
+      </p>
+      <p className="break-words text-label-md text-muted">
+        {t.cause[d.cause]?.(change) ?? d.cause}
+        {!Number.isNaN(at.getTime()) && (
+          <>
+            {" "}
+            <time dateTime={d.at}>{dateTimeText(lang, at)}</time>
+          </>
+        )}
+      </p>
+      <p className="break-words text-label-md text-muted">{t.restore(code(`switchboard inbox gate restore ${d.ref}`))}</p>
+    </li>
+  );
+}
 
 /**
  * GateSection is the merge gate in the settings (ADR-089): whether it runs, and why not. While it runs, a button stops
  * it after asking in a dialog; the focus starts on backing out. A stopped gate names the command that resumes it on
  * the host of the inbox service: this page stops the gate and does nothing else to it. The section is drawn only when
  * the listing has the state of a gate, which is when a project is one the gate covers.
+ *
+ * The projects whose level the gate lowered are listed whether it runs or not, each with the command that puts the
+ * level back on the host: the page has no way to do so.
  *
  * A stop that worked shows as stopped at once, until the next listing says what the inbox service has.
  */
@@ -117,6 +167,7 @@ export function GateSection() {
   }
 
   const running = state.running && why === "";
+  const demoted = state.demoted ?? [];
   return (
     <section aria-labelledby="gate-heading" data-gate-state={running ? "running" : why || "stopped"} className="flex flex-col gap-sm">
       <h2 id="gate-heading" className="text-body-md font-semibold">
@@ -142,6 +193,18 @@ export function GateSection() {
           </div>
         )}
       </Card>
+      {demoted.length > 0 && (
+        <Card className="flex flex-col gap-sm">
+          <h3 id={`${id}-lowered`} className="font-medium">
+            {t.lowered}
+          </h3>
+          <ul aria-labelledby={`${id}-lowered`} className="flex flex-col gap-md">
+            {demoted.map((d) => (
+              <Lowered key={d.ref} d={d} />
+            ))}
+          </ul>
+        </Card>
+      )}
       {running && (
         <Dialog ref={dialog} aria-labelledby={`${id}-heading`} onCancel={(e) => sending && e.preventDefault()}>
           <div className="flex flex-col gap-md">

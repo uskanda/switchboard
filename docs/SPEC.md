@@ -24,6 +24,7 @@
 - 実行に足す利用者の指示は3種類ある。計画の実行への `plan.md`、ファイルを書くすべての実行への `run.md`、直接の実装と承認のあとの実装だけへの `implement.md` である（ADR-038・045・047）
 - 設定の `projects[].merge` は、PR/MRを人を介さずにどこまでマージしてよいかを決める。値は `always`、`auto`、`never` で、キーが無ければ `never` である。`always` と `auto` のプロジェクトでは、エージェントが完了のコミットごとに判定役の実行を動かし、答えをissueにコメントする。判定役は、読み取りだけの権限を持つ別の実行である（ADR-089、ADR-090）
 - 受信箱のサービスは、`always` と `auto` のプロジェクトの完了のissueを、関門で判定する。関門は、PR/MRの状態、変更したファイルの一覧、CI、統合先のブランチのルールを、フォージから自分で読む。条件が全部そろったPR/MRを、関門は受信箱のトークンでマージし、そのPR/MRに記録のコメントを1つ書く。`merge_observe` のプロジェクトでは、マージしない。判定は状態ディレクトリに記録し、マージしない理由は受信箱に出す。関門のマージは、1つのプロジェクトで1件ずつで、1日の上限がある。関門は、受信箱のWeb表示と端末から止められ、再開は端末だけで行う（ADR-089）
+- 関門のマージの後に統合先のCIが失敗すると、受信箱のサービスは、プロジェクトの段階を1つ下げる。そのマージが7日以内に取り消されたときも、同じである。`always` は `auto` に、`auto` は `never` に下がる。下げた段階は、設定を書き換えても残り、端末の `switchboard inbox gate restore` だけが戻す。定期検査の失敗では下げない（ADR-089）
 - 直接の実装と承認のあとの実装が `.switchboard/screenshots/` に置いた画像は、doneの投稿のあとに画像だけのコメントとしてissueに付ける。画像はコミットしない。付けられなかったときは理由を書き、doneは保つ（ADR-051）
 - 設定の `projects[].checks` に書いたコマンドは、cron式の時刻に `base_branch` の先頭で実行する。失敗したら `agent:check` のissueを検査ごとに1つ作り、内容が変わったときと成功に戻ったときにコメントする。成功に戻ったら、状態ラベルの無いissueを閉じる（ADR-087）。直す実行は、既定では、人が始めるラベルを付けたときだけ始まる（ADR-085）。検査に `on_failure` を書くと、失敗したときにエージェントが始めるラベルを付ける。回数は `max_starts_per_week` で抑える（ADR-088）
 
@@ -98,9 +99,10 @@ switchboard reply <ref> "返答"                        # issue にコメント�
 switchboard reply <ref> --editor                      # エディタで返答を書く
 switchboard agent run                                 # 端末常駐エージェントを起動
 switchboard agent status                              # この端末の担当 issue と状態
-switchboard inbox gate status                         # 関門の状態、対象のプロジェクト、直近のマージ、記録の件数
+switchboard inbox gate status                         # 関門の状態、対象のプロジェクトと下がった段階、直近のマージ、記録の件数
 switchboard inbox gate stop                           # 関門を止める（判定もマージもしなくなる）
 switchboard inbox gate resume                         # 止めた関門を再開する（再開の入口はここだけ）
+switchboard inbox gate restore PROJECT                # 関門が下げたプロジェクトの段階を、設定の値に戻す（戻す入口はここだけ）
 switchboard inbox gate report [--json]                # 関門の判定の記録と、PR/MR のその後
 switchboard labels sync                               # 全対象リポジトリにラベルを作成・統一
 switchboard relay serve                               # 中継サーバー（Phase 4 以降）

@@ -619,20 +619,19 @@ func (a *Agent) reviewRequest(ctx context.Context, p config.Project, pl *plan, s
 			in.Comments = append(in.Comments, prompt.Comment{Kind: prompt.Trusted, ID: c.ID, Author: c.Author.Login, Body: c.Body})
 		}
 	}
-	if p.MergeLevel() == config.MergeAuto {
-		// The notes come from the rules on the base branch, as fetched just now: never from the commit under review,
-		// which could have rewritten them.
-		data, found, err := sp.BaseFile(ctx, mergerules.Path)
+	// The notes come from the rules on the base branch, as fetched just now: never from the commit under review,
+	// which could have rewritten them. A project at always gets them too: the gate can lower it to auto, and then
+	// judges by this run's answer to what is critical.
+	data, found, err := sp.BaseFile(ctx, mergerules.Path)
+	if err != nil {
+		return none, fmt.Sprintf(a.msg.prepare, workspace.Redact(err.Error()))
+	}
+	if found {
+		rules, err := mergerules.Parse(data)
 		if err != nil {
-			return none, fmt.Sprintf(a.msg.prepare, workspace.Redact(err.Error()))
+			return none, fmt.Sprintf(a.msg.reviewRules, "`"+mergerules.Path+"`", err)
 		}
-		if found {
-			rules, err := mergerules.Parse(data)
-			if err != nil {
-				return none, fmt.Sprintf(a.msg.reviewRules, "`"+mergerules.Path+"`", err)
-			}
-			in.Notes = rules.Notes
-		}
+		in.Notes = rules.Notes
 	}
 	req := claudecode.Request{
 		Binary: a.Config.Claude.Binary, Dir: dir, RunDir: a.runDir(run), SessionID: newUUID(),

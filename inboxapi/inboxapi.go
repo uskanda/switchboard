@@ -87,11 +87,33 @@ type GateResult struct {
 	At     time.Time `json:"at"`
 }
 
+// The causes of a GateDemotion.
+const (
+	GateCauseBaseCI = "base_ci" // the CI of what a merge of the gate put on the base branch failed
+	GateCauseRevert = "revert"  // a commit on the base branch reverted a merge of the gate
+)
+
+// GateDemotion is a project whose level the merge gate lowered: the project ("gh:o/r"), its merge as configured, the
+// level the gate goes by now (auto or never), the cause, the issue and the change request (Number) of the merge that
+// was the cause, and when. It stays until switchboard inbox gate restore on the host of the inbox service; the API
+// has no way to put the level back.
+type GateDemotion struct {
+	Ref        string    `json:"ref"`
+	Configured string    `json:"configured"`
+	Level      string    `json:"level"`
+	Cause      string    `json:"cause"`
+	Issue      string    `json:"issue"`
+	Number     int       `json:"number"`
+	At         time.Time `json:"at"`
+}
+
 // GateState is the state of the merge gate as a whole, on a listing of an inbox service whose configuration has a
-// project the gate covers. Running is false while it merges and judges nothing; Stopped then says why.
+// project the gate covers. Running is false while it merges and judges nothing; Stopped then says why. Demoted are
+// the projects whose level the gate lowered below their configured merge, in the order of their names.
 type GateState struct {
-	Running bool   `json:"running"`
-	Stopped string `json:"stopped,omitempty"`
+	Running bool           `json:"running"`
+	Stopped string         `json:"stopped,omitempty"`
+	Demoted []GateDemotion `json:"demoted,omitempty"`
 }
 
 // AutoMerge is a merge the inbox service waits to make: the commit the person pressed merge on, and when.

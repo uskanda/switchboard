@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/uskanda/switchboard/internal/forge"
 )
@@ -40,4 +42,23 @@ func (c *Client) NoteChangeRequest(ctx context.Context, owner, repo string, numb
 	path := fmt.Sprintf("%s/merge_requests/%d/notes", project(owner, repo), number)
 	_, err := c.do(ctx, http.MethodPost, c.url(path, nil), map[string]any{"body": body}, nil)
 	return err
+}
+
+// CommitsSince implements forge.MergeRecords. GitLab filters the commits of a branch by the committed date and lists
+// the newest first (V77).
+func (c *Client) CommitsSince(ctx context.Context, owner, repo, branch string, since time.Time) ([]forge.Commit, bool, error) {
+	q := url.Values{"ref_name": {branch}, "since": {since.UTC().Format(time.RFC3339)}, "per_page": {"100"}}
+	var out []forge.Commit
+	more, err := pages(ctx, c, c.url(project(owner, repo)+"/repository/commits", q), forge.CommitPages, func(p []struct {
+		ID      string `json:"id"`
+		Message string `json:"message"`
+	}) {
+		for _, x := range p {
+			out = append(out, forge.Commit{SHA: x.ID, Message: x.Message})
+		}
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, more, nil
 }

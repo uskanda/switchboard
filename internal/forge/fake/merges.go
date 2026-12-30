@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/uskanda/switchboard/internal/forge"
 )
@@ -153,4 +154,56 @@ func (f *Forge) changeHead(owner, repo string, number int) *forge.ChangeRequestS
 		st.State = forge.CRClosed
 	}
 	return st
+}
+
+// datedCommit is a commit of a branch with the date its committer gave it.
+type datedCommit struct {
+	forge.Commit
+	at time.Time
+}
+
+// AddCommit puts c on branch of owner/repo, dated at by its committer.
+func (f *Forge) AddCommit(owner, repo, branch string, c forge.Commit, at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.commits == nil {
+		f.commits = map[string][]datedCommit{}
+	}
+	key := owner + "/" + repo + ":" + branch
+	f.commits[key] = append(f.commits[key], datedCommit{c, at})
+}
+
+// CommitsSince implements forge.MergeRecords: the commits added with AddCommit that are dated at since or later, the
+// last added first. FailCommits, when set, is returned instead.
+func (f *Forge) CommitsSince(_ context.Context, owner, repo, branch string, since time.Time) ([]forge.Commit, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := owner + "/" + repo + ":" + branch
+	f.commitReads++
+	f.lastCommits, f.lastSince = key, since
+	if f.FailCommits != nil {
+		return nil, false, f.FailCommits
+	}
+	var out []forge.Commit
+	all := f.commits[key]
+	for i := len(all) - 1; i >= 0; i-- {
+		if !all[i].at.Before(since) {
+			out = append(out, all[i].Commit)
+		}
+	}
+	return out, false, nil
+}
+
+// CommitReads is how many times CommitsSince was called.
+func (f *Forge) CommitReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.commitReads
+}
+
+// LastCommitRead is the branch of the last CommitsSince call, as "owner/repo:branch", and its since.
+func (f *Forge) LastCommitRead() (string, time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastCommits, f.lastSince
 }
