@@ -2,7 +2,7 @@ module github.com/uskanda/switchboard/web
 
 go 1.26.0
 
-toolchain go1.26.10
+toolchain go1.26.12
 
 replace github.com/uskanda/switchboard => ../
 

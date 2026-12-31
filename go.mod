@@ -2,7 +2,7 @@ module github.com/uskanda/switchboard
 
 go 1.26.0
 
-toolchain go1.26.10
+toolchain go1.26.12
 
 require (
 	github.com/chromedp/cdproto v0.159.0

@@ -150,6 +150,8 @@ make verify
 
 `make audit` lists the known high and critical vulnerabilities of the npm dependencies that ship. It asks the npm registry, and its result changes without a change to the code, so neither `make verify` nor CI runs it. Run `node scripts/audit.mjs` as a scheduled check instead.
 
+`make audit-go` does the same for Go. It lists the known vulnerabilities whose code the two programs can reach, the standard library included. It needs [govulncheck](https://go.dev/doc/security/vuln) (`brew install govulncheck` on macOS), access to `vuln.go.dev`, and the Go modules in the module cache. As a scheduled check, run `node scripts/audit-go.mjs`.
+
 A separate test drives a real `claude` through a whole cycle: starting work, asking a question, receiving the reply, and finishing. It calls the model, so `make verify` and CI do not run it.
 
 ```bash
